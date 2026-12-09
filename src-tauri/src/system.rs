@@ -1,0 +1,427 @@
+//! Status for the home page, the Roblox folder (choosing another drive), cache cleaning.
+
+use crate::settings::SettingsStore;
+use crate::util::{copy_dir, data_dir, dir_size, local_appdata, Ctx, Res};
+use crate::{deploy, procs, protocol};
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+use tauri::{Emitter, Manager};
+use tauri::AppHandle;
+use tauri_plugin_opener::OpenerExt;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    pub installed: bool,
+    pub version: String,
+    pub version_guid: String,
+    pub channel: String,
+    pub install_root: String,
+    pub roblox_running: bool,
+    pub links_handled: bool,
+    pub app_version: String,
+}
+
+#[tauri::command]
+pub fn get_status(store: tauri::State<'_, SettingsStore>) -> Status {
+    let s = store.get();
+    let st = deploy::installed();
+    Status {
+        installed: deploy::installed_dir(&s).is_some(),
+        version: st.version,
+        version_guid: st.version_guid,
+        channel: s.channel(),
+        install_root: s.install_root().to_string_lossy().into_owned(),
+        roblox_running: procs::roblox_running(),
+        links_handled: protocol::is_registered(),
+        app_version: env!("CARGO_PKG_VERSION").into(),
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfo {
+    pub latest: String,
+    pub installed: String,
+    pub up_to_date: bool,
+}
+
+#[tauri::command]
+pub async fn check_update(store: tauri::State<'_, SettingsStore>) -> Res<UpdateInfo> {
+    let s = store.get();
+    let v = deploy::latest(&deploy::http(), &s.channel()).await?;
+    let st = deploy::installed();
+    Ok(UpdateInfo {
+        up_to_date: st.version_guid == v.client_version_upload && deploy::installed_dir(&s).is_some(),
+        latest: v.version,
+        installed: st.version,
+    })
+}
+
+/// Moves Roblox into `<chosen folder>\AniBlox Roblox`, e.g. to drive E:.
+#[tauri::command]
+pub async fn move_install_dir(store: tauri::State<'_, SettingsStore>, folder: String) -> Res<String> {
+    if procs::roblox_running() {
+        return Err("Сначала закрой Roblox".into());
+    }
+    let old = store.get().install_root();
+    let picked = PathBuf::from(folder.trim());
+    if !picked.is_absolute() {
+        return Err("Выбери папку на диске".into());
+    }
+    let new = if picked.file_name().map(|n| n == "AniBlox Roblox").unwrap_or(false) { picked } else { picked.join("AniBlox Roblox") };
+    if new == old {
+        return Ok(new.to_string_lossy().into_owned());
+    }
+    if new.starts_with(&old) || old.starts_with(&new) {
+        return Err("Новая папка не должна лежать внутри старой (и наоборот)".into());
+    }
+    let root = new.to_string_lossy().into_owned();
+    let (from, to) = (old.join("Versions"), new.join("Versions"));
+    let moved = tokio::task::spawn_blocking(move || -> Res<()> {
+        std::fs::create_dir_all(&new).ctx("Не удалось создать папку (проверь права на диск)")?;
+        if from.exists() {
+            if to.exists() {
+                std::fs::remove_dir_all(&to).ctx("Папка занята")?;
+            }
+            // same drive: instant rename; another drive: copy, then remove the old copy
+            if std::fs::rename(&from, &to).is_err() {
+                copy_dir(&from, &to).ctx("Не удалось перенести Roblox")?;
+                let _ = std::fs::remove_dir_all(&from);
+            }
+            let _ = std::fs::remove_dir(from.parent().unwrap_or(Path::new("")));
+        }
+        Ok(())
+    })
+    .await
+    .ctx("Перенос")?;
+    moved?;
+    store.patch(serde_json::json!({ "installDir": root }))?;
+    Ok(root)
+}
+
+/// What can be cleaned and how much it takes.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheInfo {
+    pub downloads: u64,
+    pub roblox_temp: u64,
+    pub logs: u64,
+}
+
+fn cache_paths() -> [(&'static str, PathBuf); 3] {
+    [
+        ("downloads", data_dir().join("Downloads")),
+        ("robloxTemp", std::env::temp_dir().join("Roblox")),
+        ("logs", local_appdata().join("Roblox").join("logs")),
+    ]
+}
+
+#[tauri::command]
+pub async fn cache_info() -> CacheInfo {
+    tokio::task::spawn_blocking(|| {
+        let [d, t, l] = cache_paths();
+        CacheInfo { downloads: dir_size(&d.1), roblox_temp: dir_size(&t.1), logs: dir_size(&l.1) }
+    })
+    .await
+    .unwrap_or(CacheInfo { downloads: 0, roblox_temp: 0, logs: 0 })
+}
+
+/// Deletes the chosen caches; returns the bytes freed. Files in use are skipped.
+#[tauri::command]
+pub async fn clear_cache(kinds: Vec<String>) -> Res<u64> {
+    if procs::roblox_running() && kinds.iter().any(|k| k != "downloads") {
+        return Err("Закрой Roblox, чтобы очистить его кэш и логи".into());
+    }
+    tokio::task::spawn_blocking(move || {
+        let mut freed = 0;
+        for (kind, path) in cache_paths() {
+            if !kinds.iter().any(|k| k == kind) || !path.exists() {
+                continue;
+            }
+            let before = dir_size(&path);
+            if let Ok(rd) = std::fs::read_dir(&path) {
+                for e in rd.flatten() {
+                    let p = e.path();
+                    let _ = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+                }
+            }
+            freed += before.saturating_sub(dir_size(&path));
+        }
+        Ok(freed)
+    })
+    .await
+    .ctx("Очистка")?
+}
+
+/// Opens one of AniBlox's folders in Explorer.
+#[tauri::command]
+pub fn open_folder(app: AppHandle, store: tauri::State<'_, SettingsStore>, which: String) -> Res<()> {
+    let s = store.get();
+    let path = match which.as_str() {
+        "roblox" => deploy::installed_dir(&s).unwrap_or_else(|| s.install_root()),
+        "data" => data_dir(),
+        "logs" => local_appdata().join("Roblox").join("logs"),
+        _ => return Err("Неизвестная папка".into()),
+    };
+    std::fs::create_dir_all(&path).ctx("Папка")?;
+    app.opener().open_path(path.to_string_lossy(), None::<&str>).ctx("Не удалось открыть папку")
+}
+
+/// Weekly cleanup on start (AniBlox downloads + Roblox temp files), only with Roblox closed.
+pub fn auto_clean(store: &SettingsStore) {
+    let s = store.get();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    if !s.auto_clean || now.saturating_sub(s.last_clean) < 7 * 24 * 3600 || procs::roblox_running() {
+        return;
+    }
+    for (kind, path) in cache_paths() {
+        if kind == "logs" {
+            continue; // logs feed the activity history; they are left alone
+        }
+        if let Ok(rd) = std::fs::read_dir(&path) {
+            for e in rd.flatten() {
+                let p = e.path();
+                let _ = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+            }
+        }
+    }
+    let _ = store.patch(serde_json::json!({ "lastClean": now }));
+}
+
+// ---------- AniBlox updates (GitHub Releases) ----------
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct AppUpdate {
+    pub version: String,
+    pub notes: String,
+    pub url: String,
+    pub page: String,
+}
+
+/// Where AniBlox releases are published (GitHub "owner/repo"; must be public).
+const UPDATE_REPO: &str = "Anidius2/AniBlox";
+
+fn repo(store: &SettingsStore) -> Option<String> {
+    // a repo in settings.json still wins: handy for testing a fork, not shown in the interface
+    let r = store.get().update_repo.trim().to_string();
+    let r = if r.is_empty() { option_env!("ANIBLOX_REPO").unwrap_or(UPDATE_REPO).to_string() } else { r };
+    let valid = r.split('/').count() == 2 && r.chars().all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c));
+    valid.then_some(r)
+}
+
+fn newer(a: &str, b: &str) -> bool {
+    let p = |s: &str| s.trim_start_matches('v').split('.').map(|x| x.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
+    p(a) > p(b)
+}
+
+/// The newest release if it's newer than this AniBlox; None when up to date or no repo is set.
+#[tauri::command]
+pub async fn check_app_update(store: tauri::State<'_, SettingsStore>) -> Res<Option<AppUpdate>> {
+    let Some(repo) = repo(&store) else { return Ok(None) };
+    let resp = deploy::http()
+        .get(format!("https://api.github.com/repos/{repo}/releases/latest"))
+        .header("Accept", "application/vnd.github+json")
+        .timeout(std::time::Duration::from_secs(10))
+        .send()
+        .await
+        .ctx("Нет связи с сервером обновлений")?;
+    // no releases published yet: nothing to update to
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    let v: serde_json::Value = resp
+        .error_for_status()
+        .ctx("Сервер обновлений не ответил")?
+        .json()
+        .await
+        .ctx("GitHub")?;
+    let version = v["tag_name"].as_str().unwrap_or("").trim_start_matches('v').to_string();
+    if version.is_empty() || !newer(&version, env!("CARGO_PKG_VERSION")) {
+        return Ok(None);
+    }
+    let url = v["assets"]
+        .as_array()
+        .and_then(|a| a.iter().find_map(|x| x["browser_download_url"].as_str().filter(|u| u.ends_with("-setup.exe")).map(String::from)))
+        .unwrap_or_default();
+    let u = AppUpdate {
+        version,
+        notes: v["body"].as_str().unwrap_or("").chars().take(4000).collect(),
+        url,
+        page: v["html_url"].as_str().unwrap_or("").into(),
+    };
+    remember_update(Some(u.clone()));
+    Ok(Some(u))
+}
+
+/// A found update, kept for the update window and the pop-up.
+static FOUND: std::sync::Mutex<Option<AppUpdate>> = std::sync::Mutex::new(None);
+
+pub fn remember_update(u: Option<AppUpdate>) {
+    if let Ok(mut f) = FOUND.lock() {
+        *f = u;
+    }
+}
+
+/// The update found at start (or by "check now"), if any.
+#[tauri::command]
+pub fn app_update_found() -> Option<AppUpdate> {
+    FOUND.lock().ok().and_then(|f| f.clone())
+}
+
+/// Checks GitHub a little after start (also when AniBlox starts in the tray) and announces
+/// a new version with a pop-up.
+pub fn check_on_start(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(6));
+        let store = app.state::<SettingsStore>();
+        if !store.get().auto_update {
+            return;
+        }
+        if let Ok(Some(u)) = tauri::async_runtime::block_on(check_app_update(store)) {
+            crate::notify::update_available(&app, u);
+        }
+    });
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct UpdateProgress {
+    /// download | install | error
+    phase: String,
+    done: u64,
+    total: u64,
+    error: Option<String>,
+}
+
+/// Downloads the installer (reporting progress to the update window), then runs it in passive
+/// mode and starts AniBlox again; AniBlox closes so the installer can replace it.
+#[tauri::command]
+pub async fn install_app_update(app: AppHandle, url: String) -> Res<()> {
+    let r = install(&app, &url).await;
+    if let Err(e) = &r {
+        let _ = app.emit("update:progress", UpdateProgress { phase: "error".into(), done: 0, total: 0, error: Some(e.clone()) });
+        crate::util::log(format!("update: {e}"));
+    }
+    r
+}
+
+async fn install(app: &AppHandle, url: &str) -> Res<()> {
+    if !url.starts_with("https://github.com/") || !url.ends_with(".exe") {
+        return Err("Странная ссылка на установщик".into());
+    }
+    let report = |phase: &str, done: u64, total: u64| {
+        let _ = app.emit("update:progress", UpdateProgress { phase: phase.into(), done, total, error: None });
+    };
+    let mut resp = deploy::http().get(url).send().await.ctx("Нет связи с сервером обновлений")?.error_for_status().ctx("Не удалось скачать обновление")?;
+    let total = resp.content_length().unwrap_or(0);
+    let mut bytes: Vec<u8> = Vec::with_capacity(total as usize);
+    report("download", 0, total);
+    let mut last = std::time::Instant::now();
+    while let Some(chunk) = resp.chunk().await.ctx("Загрузка оборвалась")? {
+        bytes.extend_from_slice(&chunk);
+        if last.elapsed() > std::time::Duration::from_millis(120) {
+            report("download", bytes.len() as u64, total);
+            last = std::time::Instant::now();
+        }
+    }
+    report("download", bytes.len() as u64, total.max(bytes.len() as u64));
+    let file = std::env::temp_dir().join("AniBlox-update-setup.exe");
+    std::fs::write(&file, &bytes).ctx("Не удалось сохранить обновление")?;
+    report("install", bytes.len() as u64, bytes.len() as u64);
+    // a moment for the window to show the last step
+    tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+
+    // the installer runs in passive mode (a progress bar, no questions), then AniBlox starts again
+    let me = std::env::current_exe().ctx("Обновление")?;
+    let script = format!("start \"\" /wait \"{}\" /P & start \"\" \"{}\"", file.display(), me.display());
+    let mut cmd = std::process::Command::new("cmd");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // raw: cmd has its own quoting rules
+        cmd.raw_arg(format!("/C {script}"));
+        cmd.creation_flags(0x0800_0000); // no console window
+    }
+    #[cfg(not(windows))]
+    cmd.arg(&script);
+    cmd.spawn().ctx("Не удалось запустить установщик")?;
+    app.exit(0);
+    Ok(())
+}
+
+// ---------- custom pictures (play panel, loading window) ----------
+
+fn image_file(kind: &str) -> Option<PathBuf> {
+    let dir = crate::mods::assets_dir();
+    std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).find(|p| p.file_stem().map(|s| s == kind).unwrap_or(false))
+}
+
+// async: file work stays off the window thread
+#[tauri::command]
+pub async fn set_image(kind: String, path: String) -> Res<String> {
+    if kind != "hero" && kind != "splash" {
+        return Err("Неизвестная картинка".into());
+    }
+    let src = PathBuf::from(&path);
+    let ext = src.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if !["png", "jpg", "jpeg", "webp", "gif"].contains(&ext.as_str()) {
+        return Err("Нужна картинка: png, jpg, webp или gif".into());
+    }
+    if std::fs::metadata(&src).ctx("Файл не найден")?.len() > 12 * 1024 * 1024 {
+        return Err("Картинка больше 12 МБ".into());
+    }
+    if let Some(old) = image_file(&kind) {
+        let _ = std::fs::remove_file(old);
+    }
+    let dir = crate::mods::assets_dir();
+    std::fs::create_dir_all(&dir).ctx("Папка AniBlox")?;
+    std::fs::copy(&src, dir.join(format!("{kind}.{ext}"))).ctx("Не удалось скопировать картинку")?;
+    get_image(kind).await.map(|o| o.unwrap_or_default())
+}
+
+/// The picture as a data: URL (the windows can't read local files directly).
+// async: file work stays off the window thread
+#[tauri::command]
+pub async fn get_image(kind: String) -> Res<Option<String>> {
+    use base64::Engine;
+    let Some(p) = image_file(&kind) else { return Ok(None) };
+    let bytes = std::fs::read(&p).ctx("Картинка")?;
+    let ext = p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let mime = match ext.as_str() {
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        _ => "image/png",
+    };
+    Ok(Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))))
+}
+
+#[tauri::command]
+pub fn remove_image(kind: String) {
+    if let Some(p) = image_file(&kind) {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+/// Starts AniBlox with Windows, straight into the tray (HKCU Run key, no admin rights needed).
+pub fn set_autostart(on: bool) -> Res<()> {
+    #[cfg(windows)]
+    {
+        use winreg::enums::{HKEY_CURRENT_USER, KEY_SET_VALUE};
+        let run = winreg::RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey_with_flags(r"Software\Microsoft\Windows\CurrentVersion\Run", KEY_SET_VALUE)
+            .ctx("Автозапуск")?;
+        if on {
+            let exe = std::env::current_exe().ctx("Автозапуск")?;
+            run.set_value("AniBlox", &format!("\"{}\" --tray", exe.display())).ctx("Не удалось включить автозапуск")?;
+        } else {
+            let _ = run.delete_value("AniBlox");
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = on;
+    Ok(())
+}

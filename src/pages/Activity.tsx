@@ -1,0 +1,198 @@
+import { useCallback, useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { api, hopServer, type HistoryEntry, type Session } from "../api";
+import { Icon } from "../components/Icon";
+import { useStore } from "../store";
+
+function duration(sec: number, ru: boolean): string {
+  const m = Math.max(1, Math.round(sec / 60));
+  if (m < 60) return ru ? `${m} мин` : `${m} min`;
+  const h = Math.floor(m / 60);
+  return ru ? `${h} ч ${m % 60} мин` : `${h} h ${m % 60} min`;
+}
+
+function when(ts: number, lang: string): string {
+  return new Date(ts * 1000).toLocaleString(lang === "ru" ? "ru-RU" : "en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+export function Activity() {
+  const { L, lang, fail, toast, confirm, settings, update } = useStore();
+  const [session, setSession] = useState<Session | null>(null);
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [now, setNow] = useState(Date.now() / 1000);
+  const ru = lang === "ru";
+
+  const loadHistory = useCallback(() => void api.history().then(setHistory).catch(fail), [fail]);
+  useEffect(() => {
+    api.session().then(setSession).catch(() => {});
+    loadHistory();
+    const a = listen<Session>("activity", (e) => setSession(e.payload));
+    const h = listen("history", () => loadHistory());
+    const timer = setInterval(() => setNow(Date.now() / 1000), 20000);
+    return () => {
+      void a.then((f) => f());
+      void h.then((f) => f());
+      clearInterval(timer);
+    };
+  }, [loadHistory]);
+
+  if (!settings) return null;
+  const d = settings.discord;
+  const setDiscord = async (patch: Partial<typeof d>) => {
+    await update({ discord: { ...d, ...patch } });
+    void api.discordRefresh();
+  };
+
+  const rejoin = (h: { placeId: number; jobId: string }) =>
+    void api.launch(`roblox://experiences/start?placeId=${h.placeId}&gameInstanceId=${h.jobId}`).catch(fail);
+
+  const copyInvite = async (h: { placeId: number; jobId: string }) => {
+    try {
+      await navigator.clipboard.writeText(`https://www.roblox.com/games/start?placeId=${h.placeId}&gameInstanceId=${h.jobId}`);
+      toast(L("Ссылка на сервер скопирована", "Server link copied"), "ok");
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const live = session && session.status !== "idle";
+  const g = session?.game;
+
+  return (
+    <div className="page">
+      <div className="headline">
+        <h1>{L("Активность", "Activity")}</h1>
+      </div>
+
+      <div className="agrid">
+        <section className={`now ${live ? "now--live" : ""}`}>
+          {live ? (
+            <>
+              <div className="now__art">{g?.icon ? <img src={g.icon} alt="" /> : <Icon name="activity" size={30} />}</div>
+              <div className="now__body">
+                <span className="eyebrow">{session.status === "joining" ? L("Заходишь", "Joining") : L("Сейчас играешь", "Now playing")}</span>
+                <h2 className="ellipsis">{g?.name || `Place ${session.placeId}`}</h2>
+                {g?.creator && <span className="muted small">by {g.creator}</span>}
+                <div className="facts-row">
+                  {session.since > 0 && <span className="pill"><Icon name="clock" size={13} /> {duration(now - session.since, ru)}</span>}
+                  {session.location && <span className="pill"><Icon name="globe" size={13} /> {session.location}</span>}
+                  {session.privateServer && <span className="pill">{L("приватный сервер", "private server")}</span>}
+                </div>
+                <div className="row">
+                  {session.status === "playing" && !session.privateServer && (
+                    <button className="btn" onClick={() => void hopServer(session.placeId, session.jobId).catch(fail)}><Icon name="shuffle" size={15} /> {L("Другой сервер", "Other server")}</button>
+                  )}
+                  {session.jobId && !session.privateServer && (
+                    <button className="btn btn--ghost" onClick={() => void copyInvite(session)}><Icon name="link" size={15} /> {L("Ссылка на сервер", "Server link")}</button>
+                  )}
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="now__idle">
+              <Icon name="activity" size={28} />
+              <span className="strong">{L("Сейчас ты не в игре", "You're not in a game")}</span>
+            </div>
+          )}
+        </section>
+
+        <section className="tile discord">
+          <div className="tile__head">
+            <h2 className="tile__title"><Icon name="discord" size={17} /> Discord</h2>
+            <button role="switch" aria-checked={d.enabled} aria-label="Discord" className={`toggle ${d.enabled ? "toggle--on" : ""}`} onClick={() => void setDiscord({ enabled: !d.enabled })}>
+              <span className="toggle__knob" />
+            </button>
+          </div>
+          <label className="check"><input type="checkbox" checked={d.showRegion} onChange={(e) => void setDiscord({ showRegion: e.target.checked })} /> {L("Показывать регион сервера", "Show server region")}</label>
+          <label className="check"><input type="checkbox" checked={d.showButton} onChange={(e) => void setDiscord({ showButton: e.target.checked })} /> {L("Кнопка «Страница игры»", "“Game page” button")}</label>
+        </section>
+      </div>
+
+      <Stats history={history} />
+
+      <section className="tile">
+        <div className="tile__head">
+          <h2 className="tile__title"><Icon name="clock" size={17} /> {L("История", "History")} <span className="muted">· {history.length}</span></h2>
+          {history.length > 0 && (
+            <button className="linkbtn" onClick={async () => {
+              if (!(await confirm(L("Очистить историю игр?", "Clear the play history?")))) return;
+              await api.clearHistory().catch(fail);
+              loadHistory();
+            }}>{L("Очистить", "Clear")}</button>
+          )}
+        </div>
+        {history.length === 0 ? (
+          <p className="empty">{L("Пока пусто. История пишется, когда играешь через AniBlox.", "Empty for now. It fills up as you play through AniBlox.")}</p>
+        ) : (
+          <div className="hist">
+            {history.map((h, i) => (
+              <div key={`${h.jobId}-${h.start}-${i}`} className="hrow">
+                <div className="hrow__art">{h.icon ? <img src={h.icon} alt="" /> : null}</div>
+                <div className="hrow__main">
+                  <span className="strong ellipsis">{h.name || `Place ${h.placeId}`}</span>
+                  <span className="muted small ellipsis">{when(h.start, lang)} · {duration(h.end - h.start, ru)}{h.location ? ` · ${h.location}` : ""}</span>
+                </div>
+                <button className="btn btn--ghost" title={L("Зайти на тот же сервер (если он ещё жив)", "Rejoin the same server (if it's still up)")} onClick={() => rejoin(h)}>{L("Тот же сервер", "Same server")}</button>
+                <button className="btn" onClick={() => void api.launch(String(h.placeId)).catch(fail)}><Icon name="play" size={14} /> {L("Играть", "Play")}</button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function Stats({ history }: { history: HistoryEntry[] }) {
+  const { L, lang } = useStore();
+  const ru = lang === "ru";
+  if (!history.length) return null;
+  const total = history.reduce((a, h) => a + Math.max(0, h.end - h.start), 0);
+  // last 7 days, today on the right
+  const day = 86400;
+  const today = Math.floor(Date.now() / 1000 / day);
+  const days = Array.from({ length: 7 }, (_, i) => today - 6 + i).map((d) => ({
+    d,
+    sec: history.filter((h) => Math.floor(h.start / day) === d).reduce((a, h) => a + Math.max(0, h.end - h.start), 0),
+  }));
+  const week = days.reduce((a, x) => a + x.sec, 0);
+  const maxDay = Math.max(1, ...days.map((x) => x.sec));
+  const byGame = new Map<number, { name: string; icon: string; sec: number }>();
+  for (const h of history) {
+    const g = byGame.get(h.placeId) ?? { name: h.name || `Place ${h.placeId}`, icon: h.icon, sec: 0 };
+    g.sec += Math.max(0, h.end - h.start);
+    byGame.set(h.placeId, g);
+  }
+  const top = [...byGame.values()].sort((a, b) => b.sec - a.sec).slice(0, 5);
+  const maxGame = Math.max(1, top[0]?.sec ?? 1);
+  const dayName = (d: number) => new Date(d * day * 1000).toLocaleDateString(ru ? "ru-RU" : "en-GB", { weekday: "short" });
+  return (
+    <section className="stats">
+      <div className="tile stat">
+        <span className="eyebrow">{L("Всего", "Total")}</span>
+        <span className="stat__big">{duration(total, ru)}</span>
+        <span className="muted small">{L(`За неделю: ${duration(week, ru)}`, `This week: ${duration(week, ru)}`)}</span>
+        <div className="week">
+          {days.map((x) => (
+            <div key={x.d} className="week__col" title={duration(x.sec, ru)}>
+              <i style={{ height: `${Math.max(4, (x.sec / maxDay) * 100)}%`, opacity: x.sec ? 1 : 0.25 }} />
+              <span>{dayName(x.d)}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="tile stat">
+        <span className="eyebrow">{L("Больше всего", "Most played")}</span>
+        {top.map((g) => (
+          <div key={g.name} className="topg">
+            <div className="topg__art">{g.icon && <img src={g.icon} alt="" />}</div>
+            <div className="topg__main">
+              <div className="row"><span className="strong ellipsis grow">{g.name}</span><span className="muted small">{duration(g.sec, ru)}</span></div>
+              <span className="topg__bar"><i style={{ width: `${(g.sec / maxGame) * 100}%` }} /></span>
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}

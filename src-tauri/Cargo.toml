@@ -1,0 +1,60 @@
+[package]
+name = "aniblox"
+version = "0.1.0"
+description = "AniBlox — Roblox launcher by Anidius"
+authors = ["Anidius"]
+edition = "2021"
+
+[lib]
+name = "aniblox_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# native-tls = the TLS built into Windows (schannel): smaller exe, nothing to compile in C
+reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+md-5 = "0.10"
+hex = "0.4"
+regex = "1"
+base64 = "0.22"
+discord-rich-presence = "1"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+windows = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_System_Threading",
+  "Win32_Security",
+  "Win32_Security_Cryptography",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_UI_Shell",
+  "Win32_System_Com",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_Media_Audio",
+  "Win32_System_DataExchange",
+  "Win32_System_Memory",
+  "Win32_System_Ole",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Variant",
+  "Win32_Graphics_Dwm",
+  "Win32_Globalization",
+] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
+# no UPX or other packers: they are a common reason for antivirus false positives

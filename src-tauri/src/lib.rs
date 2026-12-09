@@ -1,0 +1,135 @@
+mod activity;
+mod auth;
+mod backup;
+mod deploy;
+mod discord;
+mod fflags;
+mod games;
+mod hotkeys;
+mod launch;
+mod mods;
+mod multi;
+mod notify;
+mod procs;
+mod protocol;
+mod rsettings;
+mod servers;
+mod settings;
+mod shell;
+mod system;
+mod tray;
+mod ui;
+mod util;
+
+use tauri::{Manager, RunEvent};
+
+/// The Roblox link among the command-line arguments, if AniBlox was started by a website.
+fn link_arg<I: IntoIterator<Item = String>>(args: I) -> Option<String> {
+    args.into_iter().skip(1).find(|a| protocol::is_link(a))
+}
+
+pub fn run() {
+    let app = tauri::Builder::default()
+        // a second start goes to the running AniBlox: a link starts a launch, otherwise the window opens
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| match link_arg(args) {
+            Some(link) => launch::start(app, Some(link), true),
+            None => ui::open_main(app),
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            let store = settings::SettingsStore::load();
+            let handle_links = store.get().handle_links;
+            if store.get().multi_instance && !procs::roblox_running() {
+                let _ = multi::hold();
+            }
+            system::auto_clean(&store);
+            app.manage(store);
+            app.manage(launch::LaunchHub::default());
+            app.manage(activity::ActivityHub::default());
+            app.manage(notify::NotifyHub::default());
+            if handle_links {
+                let _ = protocol::register();
+            }
+            if let Err(e) = tray::create(app.handle()) {
+                crate::util::log(format!("{e}"));
+            }
+            match link_arg(std::env::args()) {
+                Some(link) => launch::start(app.handle(), Some(link), true),
+                // started with Windows: stay in the tray
+                None if std::env::args().any(|a| a == "--tray") => {}
+                None => ui::open_main(app.handle()),
+            }
+            notify::start(app.handle());
+            hotkeys::reload(app.handle());
+            system::check_on_start(app.handle());
+            launch::watch_if_running(app.handle());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            settings::get_settings,
+            settings::set_settings,
+            launch::launch_state,
+            launch::launch_roblox,
+            launch::reinstall_roblox,
+            fflags::fflags_get,
+            fflags::fflags_save,
+            games::get_game_info,
+            protocol::set_link_handler,
+            system::get_status,
+            system::check_update,
+            system::move_install_dir,
+            system::cache_info,
+            system::clear_cache,
+            system::open_folder,
+            tray::tray_lang,
+            ui::splash_demo,
+            ui::open_launcher,
+            mods::mods_info,
+            mods::mods_import,
+            mods::open_mods_folder,
+            multi::set_multi_instance,
+            activity::activity_state,
+            activity::activity_history,
+            activity::activity_clear_history,
+            activity::discord_refresh,
+            auth::account,
+            auth::accounts,
+            auth::switch_account,
+            auth::remove_account,
+            games::search_games,
+            shell::create_shortcut,
+            rsettings::roblox_settings_get,
+            rsettings::roblox_settings_set,
+            system::check_app_update,
+            system::install_app_update,
+            system::app_update_found,
+            ui::open_update_window,
+            system::set_image,
+            system::get_image,
+            system::remove_image,
+            notify::notify_next,
+            notify::notify_join,
+            notify::notify_test,
+            hotkeys::set_hotkeys,
+            backup::backup_export,
+            backup::backup_import,
+            auth::login,
+            auth::logout,
+            auth::refresh_account,
+            servers::list_servers,
+            servers::server_place,
+            servers::friends_in_game,
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building AniBlox");
+
+    app.run(|app, event| {
+        // closing the last window doesn't quit while Roblox is starting or running
+        if let RunEvent::ExitRequested { code: None, api, .. } = event {
+            if app.state::<launch::LaunchHub>().keep_alive() || ui::stay_in_tray(app) {
+                api.prevent_exit();
+            }
+        }
+    });
+}

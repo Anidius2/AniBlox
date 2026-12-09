@@ -1,0 +1,301 @@
+import { useEffect, useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
+import { api, type AppUpdate, type RobloxSettings } from "../api";
+import { Icon } from "../components/Icon";
+import { useStore } from "../store";
+import { sfx } from "../sfx";
+
+export function Toggle({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
+  return (
+    <button role="switch" aria-checked={on} aria-label={label} className={`toggle ${on ? "toggle--on" : ""}`} onClick={() => { sfx.toggle(!on); onChange(!on); }}>
+      <span className="toggle__knob" />
+    </button>
+  );
+}
+
+const PALETTE = ["#22c55e", "#0ea5e9", "#facc15", "#f97316", "#ef4444", "#ec4899", "#a855f7", "#14b8a6", "#ffffff"];
+
+/** Own colours on top of the chosen theme. */
+export function ThemeEditor() {
+  const { L, settings, update } = useStore();
+  if (!settings) return null;
+  const c = settings.customTheme;
+  const set = (patch: Partial<typeof c>) => void update({ customTheme: { ...c, ...patch } });
+  return (
+    <div className="setting setting--col">
+      <div className="row">
+        <span className="strong grow">{L("Свои цвета", "Own colours")}</span>
+        <Toggle on={c.enabled} label="custom theme" onChange={(v) => set({ enabled: v, accent: c.accent || "#a855f7" })} />
+      </div>
+      {c.enabled && (
+        <div className="themeed pop">
+          <div className="themeed__row">
+            <span className="small strong">{L("Акцент", "Accent")}</span>
+            <div className="dots-pick">
+              {PALETTE.map((p) => (
+                <button key={p} className={`dotc ${c.accent.toLowerCase() === p ? "dotc--on" : ""}`} style={{ background: p }} aria-label={p} onClick={() => set({ accent: p })} />
+              ))}
+              <label className="dotc dotc--custom" title={L("Любой цвет", "Any colour")}>
+                <input type="color" value={c.accent || "#a855f7"} onChange={(e) => set({ accent: e.target.value })} />
+                <Icon name="plus" size={14} />
+              </label>
+            </div>
+          </div>
+          <div className="themeed__row">
+            <span className="small strong">{L("Фон", "Background")}</span>
+            <div className="dots-pick">
+              {["", "#000000", "#0b0f1a", "#120b16", "#0d1410", "#161616"].map((p) => (
+                <button key={p || "def"} className={`dotc ${c.bg === p ? "dotc--on" : ""}`} style={{ background: p || "var(--bg)" }} aria-label={p || "default"} onClick={() => set({ bg: p })}>
+                  {!p && <span className="small muted">A</span>}
+                </button>
+              ))}
+              <label className="dotc dotc--custom" title={L("Любой цвет", "Any colour")}>
+                <input type="color" value={c.bg || "#000000"} onChange={(e) => set({ bg: e.target.value })} />
+                <Icon name="plus" size={14} />
+              </label>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Own pictures on the play panel and in the loading window. */
+export function Pictures() {
+  const { L, heroImage, splashImage, refreshImages, fail } = useStore();
+  const pick = async (kind: "hero" | "splash") => {
+    const file = await open({ multiple: false, filters: [{ name: L("Картинка", "Picture"), extensions: ["png", "jpg", "jpeg", "webp", "gif"] }] });
+    if (typeof file !== "string") return;
+    try {
+      await api.setImage(kind, file);
+      refreshImages();
+    } catch (e) {
+      fail(e);
+    }
+  };
+  const remove = (kind: "hero" | "splash") => void api.removeImage(kind).then(refreshImages);
+  const slot = (kind: "hero" | "splash", img: string | null, label: string) => (
+    <div className="pic">
+      <button className="pic__view" onClick={() => void pick(kind)} style={img ? { backgroundImage: `url(${img})` } : undefined}>
+        {!img && <Icon name="plus" size={20} />}
+      </button>
+      <div className="row">
+        <span className="small strong grow">{label}</span>
+        {img && <button className="linkbtn" onClick={() => remove(kind)}>{L("убрать", "remove")}</button>}
+      </div>
+    </div>
+  );
+  return (
+    <div className="setting setting--col">
+      <span className="strong">{L("Свои картинки", "Own pictures")}</span>
+      <div className="pics">
+        {slot("hero", heroImage, L("Панель «Погнали»", "Play panel"))}
+        {slot("splash", splashImage, L("Окно загрузки", "Loading window"))}
+      </div>
+    </div>
+  );
+}
+
+const QUALITY = ["Авто", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"];
+const FPS = [30, 60, 120, 144, 165, 240];
+
+/** Roblox's own settings, edited without starting the game. */
+export function RobloxGraphics() {
+  const { L, fail, toast, status } = useStore();
+  const [s, setS] = useState<RobloxSettings | null>(null);
+  useEffect(() => void api.robloxSettings().then(setS).catch(fail), [fail]);
+  if (!s) return <div className="loading"><span /><span /><span /></div>;
+  if (!s.found) return <p className="empty">{L("Файл настроек Roblox появится после первого запуска игры.", "Roblox creates its settings file on the first game launch.")}</p>;
+  const save = async (patch: Partial<RobloxSettings>) => {
+    const next = { ...s, ...patch };
+    setS(next);
+    try {
+      setS(await api.setRobloxSettings(next));
+    } catch (e) {
+      fail(e);
+      setS(await api.robloxSettings());
+    }
+  };
+  const locked = status?.robloxRunning;
+  return (
+    <section className="tile">
+      {locked && <p className="warn small">{L("Закрой Roblox, чтобы менять эти настройки.", "Close Roblox to change these.")}</p>}
+      {s.quality != null && (
+        <div className="setting setting--col">
+          <span className="strong">{L("Качество графики", "Graphics quality")}</span>
+          <div className="seg">
+            {QUALITY.map((q, i) => (
+              <button key={q} disabled={locked} className={`seg__btn ${s.quality === i ? "seg__btn--on" : ""}`} onClick={() => void save({ quality: i })}>
+                {i === 0 ? L("Авто", "Auto") : q}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {s.fpsCap != null && (
+        <div className="setting">
+          <span className="strong">{L("Лимит FPS", "FPS cap")}</span>
+          <div className="seg">
+            {FPS.map((f) => (
+              <button key={f} disabled={locked} className={`seg__btn ${s.fpsCap === f ? "seg__btn--on" : ""}`} onClick={() => void save({ fpsCap: f })}>{f}</button>
+            ))}
+          </div>
+        </div>
+      )}
+      {s.volume != null && (
+        <div className="setting">
+          <span className="strong">{L("Громкость", "Volume")}</span>
+          <div className="row">
+            <input type="range" className="range" min={0} max={100} step={10} disabled={locked} value={Math.round(s.volume * 100)}
+              onChange={(e) => setS({ ...s, volume: Number(e.target.value) / 100 })}
+              onPointerUp={(e) => void save({ volume: Number((e.target as HTMLInputElement).value) / 100 })} />
+            <span className="small strong" style={{ width: 36 }}>{Math.round(s.volume * 100)}%</span>
+          </div>
+        </div>
+      )}
+      {s.sensitivity != null && (
+        <div className="setting">
+          <span className="strong">{L("Чувствительность мыши", "Mouse sensitivity")}</span>
+          <div className="row">
+            <input type="range" className="range" min={0.1} max={4} step={0.05} disabled={locked} value={s.sensitivity}
+              onChange={(e) => setS({ ...s, sensitivity: Number(e.target.value) })}
+              onPointerUp={(e) => void save({ sensitivity: Number((e.target as HTMLInputElement).value) })} />
+            <span className="small strong" style={{ width: 36 }}>{s.sensitivity.toFixed(2)}</span>
+          </div>
+        </div>
+      )}
+      {s.fullscreen != null && (
+        <div className="setting">
+          <span className="strong">{L("Полный экран", "Fullscreen")}</span>
+          <Toggle on={s.fullscreen} label="fullscreen" onChange={(v) => !locked && void save({ fullscreen: v }).then(() => toast(L("Сохранено", "Saved"), "ok"))} />
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** AniBlox updates (GitHub Releases of the built-in repo). */
+export function Updates() {
+  const { L, settings, update, fail, toast } = useStore();
+  const [found, setFound] = useState<AppUpdate | null | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  if (!settings) return null;
+  const check = async () => {
+    setBusy(true);
+    try {
+      const u = await api.checkAppUpdate();
+      setFound(u);
+      if (!u) toast(L("У тебя последняя версия", "You're up to date"), "ok");
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="tile">
+      <div className="setting">
+        <span className="strong">{L("Проверять обновления при запуске", "Check for updates on start")}</span>
+        <Toggle on={settings.autoUpdate} label="auto update" onChange={(v) => void update({ autoUpdate: v })} />
+      </div>
+      <div className="setting">
+        <button className="btn btn--ghost" disabled={busy} onClick={() => void check()}><Icon name="refresh" size={16} /> {L("Проверить сейчас", "Check now")}</button>
+        {found && (
+          <button className="btn" onClick={() => void api.openUpdateWindow().catch(fail)} disabled={!found.url}>
+            {L(`Обновить до ${found.version}`, `Update to ${found.version}`)}
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** Pop-ups: a friend started playing. */
+export function Notifications() {
+  const { L, settings, update, account, fail } = useStore();
+  if (!settings) return null;
+  const n = settings.notify;
+  const set = (patch: Partial<typeof n>) => void update({ notify: { ...n, ...patch } });
+  return (
+    <section className="tile">
+      <div className="setting">
+        <div className="setting__text">
+          <span className="strong">{L("Друг зашёл в игру", "A friend started playing")}</span>
+          {!account && <span className="muted small">{L("Нужен вход в аккаунт Roblox", "Needs a Roblox sign-in")}</span>}
+        </div>
+        <Toggle on={n.friends} label="friends" onChange={(v) => set({ friends: v })} />
+      </div>
+      <div className="setting">
+        <span className="strong">{L("Спрашивать перед заходом к другу", "Ask before joining a friend")}</span>
+        <Toggle on={n.confirmJoin} label="confirm" onChange={(v) => set({ confirmJoin: v })} />
+      </div>
+      <div className="setting">
+        <span className="strong">{L("Звук", "Sound")}</span>
+        <Toggle on={n.sound} label="sound" onChange={(v) => set({ sound: v })} />
+      </div>
+      <div className="setting">
+        <button className="btn btn--ghost" onClick={() => void api.notifyTest().catch(fail)}><Icon name="bell" size={16} /> {L("Показать пример", "Show a sample")}</button>
+      </div>
+    </section>
+  );
+}
+
+const HOTKEYS: Array<[string, string, string]> = [
+  ["rejoin", "Перезайти на этот сервер (или на последний)", "Rejoin this server (or the last one)"],
+  ["hop", "Другой сервер этой игры", "Another server of this game"],
+  ["friend", "Зайти к другу из последнего уведомления", "Join the friend from the latest pop-up"],
+  ["copy", "Скопировать ссылку на сервер", "Copy the server link"],
+  ["mute", "Выключить / включить звук Roblox", "Mute / unmute Roblox"],
+  ["window", "Открыть / скрыть AniBlox", "Show / hide AniBlox"],
+  ["kill", "Закрыть Roblox", "Close Roblox"],
+];
+
+/** "Ctrl+Alt+R" from a key press; null while only modifiers are held. */
+function comboOf(e: KeyboardEvent): string | null {
+  const k = e.key.length === 1 ? e.key.toUpperCase() : e.key;
+  const ok = /^[A-Z0-9]$/.test(k) || /^F([1-9]|1[0-2])$/.test(k);
+  const code = e.code.startsWith("Key") ? e.code.slice(3) : e.code.startsWith("Digit") ? e.code.slice(5) : k;
+  if (!ok && !/^[A-Z0-9]$/.test(code)) return null;
+  const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Win"].filter(Boolean);
+  if (!mods.length) return null;
+  return [...mods, /^[A-Z0-9]$/.test(code) ? code : k].join("+");
+}
+
+/** Global hotkeys: click a key, press the new combination; Esc cancels, Backspace turns it off. */
+export function Hotkeys() {
+  const { L, settings, fail, update } = useStore();
+  const [wait, setWait] = useState<string | null>(null);
+  const keys = settings?.hotkeys ?? {};
+
+  useEffect(() => {
+    if (!wait) return;
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      if (e.key === "Escape") return setWait(null);
+      const next = e.key === "Backspace" || e.key === "Delete" ? "" : comboOf(e);
+      if (next === null) return;
+      const taken = Object.entries(keys).find(([a, k]) => a !== wait && k && k === next);
+      const all = { ...keys, [wait]: next, ...(taken ? { [taken[0]]: "" } : {}) };
+      setWait(null);
+      api.setHotkeys(all).then(() => update({})).catch(fail);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [wait, keys, fail, update]);
+
+  if (!settings) return null;
+  return (
+    <section className="tile">
+      {HOTKEYS.map(([id, ru, en]) => (
+        <div className="setting" key={id}>
+          <span className="strong">{L(ru, en)}</span>
+          <button className={`btn btn--ghost keycap ${wait === id ? "keycap--wait" : ""}`} onClick={() => setWait(wait === id ? null : id)}>
+            {wait === id ? L("Нажми сочетание…", "Press the keys…") : keys[id] || L("Выключено", "Off")}
+          </button>
+        </div>
+      ))}
+      <p className="muted small">{L("Работают и в Roblox. Esc — отмена, Backspace — выключить.", "Work in Roblox too. Esc cancels, Backspace turns a key off.")}</p>
+    </section>
+  );
+}

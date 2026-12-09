@@ -1,0 +1,261 @@
+import { useEffect, useState } from "react";
+import { open, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { api, bytes, type CacheInfo } from "../api";
+import { Icon } from "../components/Icon";
+import { isBusy, phaseText, useStore } from "../store";
+import { themes } from "../themes";
+import { Hotkeys, Notifications, Pictures, RobloxGraphics, ThemeEditor, Toggle, Updates } from "./SettingsParts";
+
+export function SettingsPage() {
+  const { t, L, settings, update, status, refreshStatus, fail, toast, confirm, lang, launch } = useStore();
+  const [cache, setCache] = useState<CacheInfo | null>(null);
+  const [moving, setMoving] = useState(false);
+  const [tab, setTab] = useState<"look" | "graphics" | "roblox" | "notify" | "keys" | "cache" | "updates" | "about">("look");
+
+  const loadCache = () => void api.cacheInfo().then(setCache).catch(() => {});
+  useEffect(loadCache, []);
+  if (!settings) return null;
+
+  const changeFolder = async () => {
+    const picked = await open({ directory: true, title: t("set.folder") });
+    if (typeof picked !== "string") return;
+    setMoving(true);
+    try {
+      await api.moveInstallDir(picked);
+      toast(t("set.folderMoved"), "ok");
+      await update({});
+      await refreshStatus();
+    } catch (e) {
+      fail(e);
+    } finally {
+      setMoving(false);
+    }
+  };
+
+  const setLinks = async (on: boolean) => {
+    try {
+      await api.setLinkHandler(on);
+      await update({ handleLinks: on });
+      await refreshStatus();
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const reinstall = async () => {
+    if (!(await confirm(t("set.reinstallConfirm")))) return;
+    try {
+      const v = await api.reinstall();
+      toast(t("set.reinstalled", { v }), "ok");
+      await refreshStatus();
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const backupSave = async () => {
+    const path = await saveDialog({ defaultPath: "AniBlox.aniblox", filters: [{ name: "AniBlox", extensions: ["aniblox"] }] });
+    if (!path) return;
+    try {
+      await api.backupExport(path);
+      toast(L("Копия сохранена", "Backup saved"), "ok");
+    } catch (e) {
+      fail(e);
+    }
+  };
+  const backupLoad = async () => {
+    const path = await open({ filters: [{ name: "AniBlox", extensions: ["aniblox"] }] });
+    if (typeof path !== "string") return;
+    if (!(await confirm(L("Заменить текущие настройки, флаги и моды теми, что в копии?", "Replace the current settings, flags and mods with the backup?")))) return;
+    try {
+      await api.backupImport(path);
+      window.location.reload();
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const clear = async (kind: keyof CacheInfo) => {
+    try {
+      const freed = await api.clearCache([kind]);
+      toast(t("set.cleared", { n: bytes(freed, lang) }), "ok");
+      loadCache();
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const setMulti = async (on: boolean) => {
+    if (on && !(await confirm(t("set.multiWarn")))) return;
+    try {
+      await api.setMulti(on);
+      await update({});
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const busy = isBusy(launch);
+
+  return (
+    <div className="page">
+      <div className="headline"><h1>{t("set.title")}</h1></div>
+      <nav className="subtabs">
+        {([["look", t("set.look")], ["graphics", L("Графика Roblox", "Roblox graphics")], ["roblox", t("set.roblox")], ["notify", L("Уведомления", "Notifications")], ["keys", L("Клавиши", "Hotkeys")], ["cache", t("set.cache")], ["updates", L("Обновления", "Updates")], ["about", t("set.about")]] as const).map(([id, label]) => (
+          <button key={id} className={`subtab ${tab === id ? "subtab--on" : ""}`} onClick={() => setTab(id)}>{label}</button>
+        ))}
+      </nav>
+
+      {tab === "look" && <section className="tile">
+        <div className="setting setting--col">
+          <div className="setting__text">
+            <span className="strong">{t("set.theme")}</span>
+          </div>
+          <div className="swatches">
+            {themes.map((th) => (
+              <button key={th.id} className={`swatch ${settings.theme === th.id ? "swatch--on" : ""}`} onClick={() => void update({ theme: th.id })}
+                style={{ background: th.vars["--bg"], color: th.vars["--text"], borderColor: settings.theme === th.id ? th.vars["--accent"] : th.vars["--line"] }}>
+                <span className="swatch__cube" style={{ background: `linear-gradient(135deg, ${th.vars["--accent-hi"]}, ${th.vars["--accent"]})`, boxShadow: `0 6px 18px -4px ${th.vars["--glow"]}` }} />
+                <span className="swatch__name">{lang === "ru" ? th.name.ru : th.name.en}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <ThemeEditor />
+        <Pictures />
+
+        <div className="setting">
+          <span className="strong">{t("set.lang")}</span>
+          <div className="seg">
+            {(["auto", "ru", "en"] as const).map((l) => (
+              <button key={l} className={`seg__btn ${settings.lang === l ? "seg__btn--on" : ""}`} onClick={() => void update({ lang: l })}>
+                {l === "auto" ? t("set.langAuto") : l === "ru" ? "Русский" : "English"}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="setting">
+          <span className="strong">{t("set.splash")}</span>
+          <div className="row">
+            <div className="seg">
+              {(["cover", "minimal"] as const).map((s) => (
+                <button key={s} className={`seg__btn ${settings.splashStyle === s ? "seg__btn--on" : ""}`} onClick={() => void update({ splashStyle: s })}>
+                  {s === "cover" ? t("set.splashCover") : t("set.splashMinimal")}
+                </button>
+              ))}
+            </div>
+            <button className="btn btn--ghost" onClick={() => void api.splashDemo()}>{t("set.splashPreview")}</button>
+          </div>
+        </div>
+
+        <div className="setting">
+          <span className="strong">{L("Звуки интерфейса", "Interface sounds")}</span>
+          <Toggle on={settings.sounds} label="sounds" onChange={(v) => void update({ sounds: v })} />
+        </div>
+
+        <div className="setting">
+          <span className="strong">{t("set.anim")}</span>
+          <Toggle on={settings.animations} label={t("set.anim")} onChange={(v) => void update({ animations: v })} />
+        </div>
+
+        <div className="setting">
+          <span className="strong">{L("Крестик сворачивает в трей", "X hides to the tray")}</span>
+          <Toggle on={settings.closeToTray} label="tray" onChange={(v) => void update({ closeToTray: v })} />
+        </div>
+
+        <div className="setting">
+          <span className="strong">{L("Запускать вместе с Windows (в трей)", "Start with Windows (in the tray)")}</span>
+          <Toggle on={settings.autostart} label="autostart" onChange={(v) => void update({ autostart: v })} />
+        </div>
+      </section>}
+
+      {tab === "notify" && <Notifications />}
+      {tab === "keys" && <Hotkeys />}
+
+      {tab === "graphics" && <RobloxGraphics />}
+
+      {tab === "updates" && <Updates />}
+
+      {tab === "roblox" && <section className="tile">
+        <div className="setting">
+          <div className="setting__text">
+            <span className="strong">{t("set.folder")}</span>
+            <span className="mono small ellipsis" title={status?.installRoot}>{status?.installRoot}</span>
+          </div>
+          <div className="row">
+            <button className="btn btn--ghost" onClick={() => void api.openFolder("roblox").catch(fail)}><Icon name="folder" size={16} /></button>
+            <button className="btn" disabled={moving || busy || status?.robloxRunning} onClick={() => void changeFolder()}>
+              {moving ? t("set.folderMoving") : t("set.folderChange")}
+            </button>
+          </div>
+        </div>
+
+        <div className="setting">
+          <div className="setting__text">
+            <span className="strong">{t("set.links")}</span>
+          </div>
+          <Toggle on={settings.handleLinks && !!status?.linksHandled} label={t("set.links")} onChange={(v) => void setLinks(v)} />
+        </div>
+
+        <div className="setting">
+          <div className="setting__text">
+            <span className="strong">{t("set.reinstall")}</span>
+            {busy && <span className="muted small">{phaseText(t, launch)}</span>}
+          </div>
+          <button className="btn btn--ghost" disabled={busy || status?.robloxRunning} onClick={() => void reinstall()}>
+            <Icon name="refresh" size={16} /> {t("set.reinstall")}
+          </button>
+        </div>
+
+        <div className="setting">
+          <div className="setting__text">
+            <span className="strong">{t("set.multi")}</span>
+          </div>
+          <Toggle on={settings.multiInstance} label={t("set.multi")} onChange={(v) => void setMulti(v)} />
+        </div>
+      </section>}
+
+      {tab === "cache" && <section className="tile">
+        <div className="setting">
+          <span className="strong">{L("Чистить раз в неделю сам", "Clean up weekly by itself")}</span>
+          <Toggle on={settings.autoClean} label="auto clean" onChange={(v) => void update({ autoClean: v })} />
+        </div>
+        {([
+          ["downloads", t("set.cacheDownloads")],
+          ["robloxTemp", t("set.cacheTemp")],
+          ["logs", t("set.cacheLogs")],
+        ] as Array<[keyof CacheInfo, string]>).map(([k, label]) => (
+          <div className="setting" key={k}>
+            <div className="setting__text">
+              <span className="strong">{label}</span>
+              <span className="muted small">{cache ? bytes(cache[k], lang) : "…"}</span>
+            </div>
+            <button className="btn btn--ghost" disabled={!cache || cache[k] === 0} onClick={() => void clear(k)}>{t("set.clear")}</button>
+          </div>
+        ))}
+      </section>}
+
+      {tab === "about" && <section className="tile">
+        <p className="muted">AniBlox {status?.appVersion} · {L("лаунчер Roblox от Anidius", "a Roblox launcher by Anidius")}</p>
+        <div className="row">
+          <button className="btn btn--ghost" onClick={() => void api.openFolder("data").catch(fail)}><Icon name="folder" size={16} /> {t("set.data")}</button>
+        </div>
+      </section>}
+
+      {tab === "about" && <section className="tile">
+        <div className="setting">
+          <div className="setting__text">
+            <span className="strong">{L("Копия настроек", "Settings backup")}</span>
+            <span className="muted small">{L("Флаги и их игры, моды, тема, картинки, избранное и история. Без аккаунтов.", "Flags and their games, mods, theme, pictures, favorites and history. No accounts.")}</span>
+          </div>
+          <div className="row">
+            <button className="btn btn--ghost" onClick={() => void backupSave()}>{L("Сохранить", "Save")}</button>
+            <button className="btn btn--ghost" onClick={() => void backupLoad()}>{L("Загрузить", "Load")}</button>
+          </div>
+        </div>
+      </section>}
+    </div>
+  );
+}

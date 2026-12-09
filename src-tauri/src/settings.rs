@@ -1,0 +1,245 @@
+//! Launcher settings: one JSON file in %LOCALAPPDATA%\AniBlox. The interface sends partial
+//! updates (only the fields that changed); unknown fields from newer versions are kept.
+
+use crate::util::{data_dir, read_json, write_json, Ctx, Res};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    /// "auto" (system language), "ru" or "en"
+    pub lang: String,
+    /// green | blue | yellow | black | white | orange
+    pub theme: String,
+    /// look of the loading window: "cover" (game art) or "minimal"
+    pub splash_style: String,
+    /// folder that holds Roblox; empty = %LOCALAPPDATA%\AniBlox\Roblox
+    pub install_dir: String,
+    /// deployment channel, "production" for everyone
+    pub channel: String,
+    /// AniBlox opens Roblox links from websites instead of the stock launcher
+    pub handle_links: bool,
+    /// several Roblox windows at once (off by default, warned about)
+    pub multi_instance: bool,
+    pub animations: bool,
+    /// interface sounds
+    pub sounds: bool,
+    pub mods: ModSettings,
+    pub discord: DiscordSettings,
+    /// pinned games
+    pub favorites: Vec<FavGame>,
+    /// clean caches once a week on start
+    pub auto_clean: bool,
+    /// unix seconds of the last automatic clean
+    pub last_clean: u64,
+    /// check GitHub for a new AniBlox on start
+    pub auto_update: bool,
+    /// "owner/repo" with AniBlox releases (empty = the one baked into the build)
+    pub update_repo: String,
+    pub custom_theme: CustomTheme,
+    /// the window's X hides AniBlox to the tray instead of quitting
+    pub close_to_tray: bool,
+    /// start with Windows, straight into the tray
+    pub autostart: bool,
+    pub notify: NotifySettings,
+    /// action → keys ("Ctrl+Alt+R"); empty = off
+    pub hotkeys: std::collections::BTreeMap<String, String>,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            lang: "auto".into(),
+            theme: "black".into(),
+            splash_style: "cover".into(),
+            install_dir: String::new(),
+            channel: "production".into(),
+            handle_links: true,
+            multi_instance: false,
+            animations: true,
+            sounds: true,
+            mods: ModSettings::default(),
+            discord: DiscordSettings::default(),
+            favorites: Vec::new(),
+            auto_clean: true,
+            last_clean: 0,
+            auto_update: true,
+            update_repo: String::new(),
+            custom_theme: CustomTheme::default(),
+            close_to_tray: true,
+            autostart: false,
+            notify: NotifySettings::default(),
+            hotkeys: crate::hotkeys::defaults(),
+            extra: Default::default(),
+        }
+    }
+}
+
+/// Built-in file mods; custom files live in %LOCALAPPDATA%\AniBlox\Assets.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ModSettings {
+    /// default | oof | custom
+    pub death_sound: String,
+    /// default | arrow | dot | custom
+    pub cursor: String,
+    /// default | comfortaa | unbounded | nunito | pixel | rubikmono | custom
+    pub font: String,
+    /// shift-lock cursor: default | ring | plus | custom
+    pub shift_lock: String,
+}
+
+impl Default for ModSettings {
+    fn default() -> Self {
+        Self { death_sound: "default".into(), cursor: "default".into(), font: "default".into(), shift_lock: "default".into() }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FavGame {
+    pub place_id: u64,
+    pub name: String,
+    pub icon: String,
+}
+
+/// The player's own colours on top of a built-in theme.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CustomTheme {
+    pub enabled: bool,
+    /// "#rrggbb"
+    pub accent: String,
+    /// "#rrggbb" or empty = the base theme's background
+    pub bg: String,
+}
+
+/// Discord status ("Rich Presence").
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DiscordSettings {
+    pub enabled: bool,
+    /// Application ID from discord.com/developers
+    pub app_id: String,
+    /// show the server region under the game name
+    pub show_region: bool,
+    /// "Open game page" button in the status
+    pub show_button: bool,
+}
+
+impl Default for DiscordSettings {
+    fn default() -> Self {
+        Self { enabled: true, app_id: String::new(), show_region: true, show_button: true }
+    }
+}
+
+/// Pop-ups from AniBlox.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NotifySettings {
+    /// a friend started playing a game
+    pub friends: bool,
+    /// ask before joining a friend from a pop-up
+    pub confirm_join: bool,
+    pub sound: bool,
+}
+
+impl Default for NotifySettings {
+    fn default() -> Self {
+        Self { friends: false, confirm_join: true, sound: true }
+    }
+}
+
+impl Settings {
+    /// Russian interface: chosen explicitly, or "auto" on a Russian Windows (like the window does).
+    pub fn is_ru(&self) -> bool {
+        match self.lang.as_str() {
+            "ru" => true,
+            "en" => false,
+            _ => system_is_ru(),
+        }
+    }
+
+    /// The folder Roblox is installed into.
+    pub fn install_root(&self) -> PathBuf {
+        let custom = self.install_dir.trim();
+        if custom.is_empty() {
+            data_dir().join("Roblox")
+        } else {
+            PathBuf::from(custom)
+        }
+    }
+
+    pub fn channel(&self) -> String {
+        let c = self.channel.trim().to_lowercase();
+        if c.is_empty() || !c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-') {
+            "production".into()
+        } else {
+            c
+        }
+    }
+}
+
+fn path() -> PathBuf {
+    data_dir().join("settings.json")
+}
+
+pub struct SettingsStore(Mutex<Settings>);
+
+impl SettingsStore {
+    pub fn load() -> Self {
+        Self(Mutex::new(read_json(&path()).unwrap_or_default()))
+    }
+
+    pub fn get(&self) -> Settings {
+        self.0.lock().map(|s| s.clone()).unwrap_or_default()
+    }
+
+    /// Merges a partial update and saves it.
+    pub fn patch(&self, patch: Value) -> Res<Settings> {
+        let mut guard = self.0.lock().map_err(|_| "Настройки заняты".to_string())?;
+        let mut current = serde_json::to_value(&*guard).ctx("Настройки")?;
+        if let (Some(obj), Value::Object(p)) = (current.as_object_mut(), patch) {
+            for (k, v) in p {
+                obj.insert(k, v);
+            }
+        }
+        let next: Settings = serde_json::from_value(current).ctx("Неверные настройки")?;
+        write_json(&path(), &next)?;
+        *guard = next.clone();
+        Ok(next)
+    }
+}
+
+#[tauri::command]
+pub fn get_settings(store: tauri::State<'_, SettingsStore>) -> Settings {
+    store.get()
+}
+
+#[tauri::command]
+pub fn set_settings(store: tauri::State<'_, SettingsStore>, patch: Value) -> Res<Settings> {
+    // the folder is changed only through move_install_dir, which moves the files too
+    let mut patch = patch;
+    if let Some(obj) = patch.as_object_mut() {
+        obj.remove("installDir");
+    }
+    if let Some(on) = patch.get("autostart").and_then(Value::as_bool) {
+        crate::system::set_autostart(on)?;
+    }
+    store.patch(patch)
+}
+
+fn system_is_ru() -> bool {
+    #[cfg(windows)]
+    unsafe {
+        // primary language 0x19 = Russian
+        return windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x19;
+    }
+    #[cfg(not(windows))]
+    false
+}
