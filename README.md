@@ -27,10 +27,11 @@ outside Roblox's allowlist.
 
 Needs Node.js, Rust and the MSVC C++ Build Tools.
 
-1. `1 - Установить зависимости.bat` — install packages (once).
-2. `2 - Запустить для теста.bat` — run in development mode.
-3. `3 - Собрать exe.bat` — build the installer (`src-tauri\target\release\bundle\nsis`).
-4. `4 - Обновить установленный AniBlox.bat` — build and install over the installed copy.
+```
+npm install
+npm run tauri dev     # run in development mode
+npm run tauri build   # build the installer (src-tauri/target/release/bundle/nsis)
+```
 
 Releases are built by GitHub Actions when a `v*` tag is pushed (`.github/workflows/build.yml`).
 
