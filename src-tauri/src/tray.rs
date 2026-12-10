@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, Runtime};
+use tauri::{AppHandle, Emitter, Manager};
 
 static RU: AtomicBool = AtomicBool::new(true);
 
@@ -46,7 +46,7 @@ fn short(name: &str) -> String {
     if n.chars().count() < name.chars().count() { format!("{n}…") } else { n }
 }
 
-fn build<R: Runtime>(app: &AppHandle<R>, t: Option<Target>, roblox_running: bool) -> Res<Menu<R>> {
+fn build(app: &AppHandle, t: Option<Target>, roblox_running: bool) -> Res<Menu<tauri::Wry>> {
     let ru = RU.load(Ordering::Relaxed);
     let tr = |r: &'static str, e: &'static str| if ru { r } else { e };
     let menu = Menu::new(app).ctx("Трей")?;
@@ -55,6 +55,32 @@ fn build<R: Runtime>(app: &AppHandle<R>, t: Option<Target>, roblox_running: bool
 
     menu.append(&item("open", tr("Открыть AniBlox", "Open AniBlox").into(), true).ctx("Трей")?).ctx("Трей")?;
     menu.append(&sep().ctx("Трей")?).ctx("Трей")?;
+    if app.state::<crate::settings::SettingsStore>().get().studio_mode() {
+        // Studio mode: its own short menu
+        let last = crate::studio::last_name();
+        let title = match crate::studio::session() {
+            Some(s) if !s.name.is_empty() => short(&s.name),
+            _ => "Roblox Studio".to_string(),
+        };
+        menu.append(&item("title", title, false).ctx("Трей")?).ctx("Трей")?;
+        let open_last = match &last {
+            Some(n) if !n.is_empty() => format!("{} {}", tr("Открыть", "Open"), short(n)),
+            _ => tr("Открыть последний проект", "Open the last project").to_string(),
+        };
+        menu.append(&item("studio_last", open_last, last.is_some()).ctx("Трей")?).ctx("Трей")?;
+        menu.append(&item("studio_open", tr("Запустить Studio", "Start Studio").into(), crate::studio::studio_exe().is_some()).ctx("Трей")?).ctx("Трей")?;
+        if crate::studio::studio_rojo_state().running {
+            menu.append(&item("rojo_stop", tr("Остановить Rojo", "Stop Rojo").into(), true).ctx("Трей")?).ctx("Трей")?;
+        }
+        menu.append(&sep().ctx("Трей")?).ctx("Трей")?;
+        menu.append(&item("mode_play", tr("Игровой режим", "Play mode").into(), true).ctx("Трей")?).ctx("Трей")?;
+        if roblox_running {
+            menu.append(&item("kill", tr("Закрыть Roblox", "Close Roblox").into(), true).ctx("Трей")?).ctx("Трей")?;
+        }
+        menu.append(&sep().ctx("Трей")?).ctx("Трей")?;
+        menu.append(&item("quit", tr("Выйти из AniBlox", "Quit AniBlox").into(), true).ctx("Трей")?).ctx("Трей")?;
+        return Ok(menu);
+    }
     match &t {
         Some(t) => {
             let title = if t.name.is_empty() { tr("Игра", "Game").to_string() } else { short(&t.name) };
@@ -135,6 +161,24 @@ fn on_menu(app: &AppHandle, id: &str) {
     match id {
         "open" => crate::ui::open_main(app),
         "quit" => app.exit(0),
+        "studio_last" => match crate::studio::open_last() {
+            Ok(_) => {}
+            Err(e) => tooltip(app, &e),
+        },
+        "studio_open" => {
+            if let Err(e) = crate::studio::studio_open(None, None, None, None, None) {
+                tooltip(app, &e);
+            }
+        }
+        "rojo_stop" => {
+            crate::studio::studio_rojo_stop();
+            refresh(app);
+        }
+        "mode_play" => {
+            let _ = app.state::<crate::settings::SettingsStore>().patch(serde_json::json!({ "mode": "play" }));
+            let _ = app.emit("mode", "play");
+            refresh(app);
+        }
         _ if id.starts_with("acc:") => {
             if let Ok(acc) = id[4..].parse::<u64>() {
                 let _ = crate::auth::switch_account(app.clone(), acc);

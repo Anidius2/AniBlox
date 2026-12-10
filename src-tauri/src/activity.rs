@@ -203,12 +203,17 @@ pub fn push_discord(app: &AppHandle, s: &Session) {
     if d.app_id.trim().is_empty() {
         d.app_id = discord::APP_ID.into();
     }
-    // shown once actually in a game: "joining" can take a while and says nothing yet
-    if !d.enabled || s.status != "playing" {
+    if !d.enabled {
         discord::set(&d.app_id, None);
         return;
     }
     let ru = settings.is_ru();
+    // shown once actually in a game: "joining" can take a while and says nothing yet.
+    // Without a game, an open Roblox Studio shows instead (if any).
+    if s.status != "playing" {
+        discord::set(&d.app_id, crate::studio::presence(ru));
+        return;
+    }
     let name = s.game.as_ref().map(|g| g.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| "Roblox".into());
     let state = if s.private_server {
         if ru { "На приватном сервере" } else { "In a private server" }.to_string()

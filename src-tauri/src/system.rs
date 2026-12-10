@@ -216,6 +216,16 @@ fn newer(a: &str, b: &str) -> bool {
     p(a) > p(b)
 }
 
+/// The installer for this PC's processor: releases carry an x64 and an ARM64 one.
+pub fn pick_installer(urls: &[String]) -> Option<String> {
+    let mine = if cfg!(target_arch = "aarch64") { "_arm64" } else { "_x64" };
+    urls.iter()
+        .find(|u| u.to_lowercase().contains(mine))
+        // older releases: a single installer without the processor in its name
+        .or_else(|| urls.iter().find(|u| !u.to_lowercase().contains("_arm64")))
+        .cloned()
+}
+
 /// The newest release if it's newer than this AniBlox; None when up to date or no repo is set.
 #[tauri::command]
 pub async fn check_app_update(store: tauri::State<'_, SettingsStore>) -> Res<Option<AppUpdate>> {
@@ -241,10 +251,11 @@ pub async fn check_app_update(store: tauri::State<'_, SettingsStore>) -> Res<Opt
     if version.is_empty() || !newer(&version, env!("CARGO_PKG_VERSION")) {
         return Ok(None);
     }
-    let url = v["assets"]
+    let urls: Vec<String> = v["assets"]
         .as_array()
-        .and_then(|a| a.iter().find_map(|x| x["browser_download_url"].as_str().filter(|u| u.ends_with("-setup.exe")).map(String::from)))
+        .map(|a| a.iter().filter_map(|x| x["browser_download_url"].as_str().filter(|u| u.ends_with("-setup.exe")).map(String::from)).collect())
         .unwrap_or_default();
+    let url = pick_installer(&urls).unwrap_or_default();
     let u = AppUpdate {
         version,
         notes: v["body"].as_str().unwrap_or("").chars().take(4000).collect(),
@@ -424,4 +435,19 @@ pub fn set_autostart(on: bool) -> Res<()> {
     #[cfg(not(windows))]
     let _ = on;
     Ok(())
+}
+
+#[cfg(test)]
+mod installer_tests {
+    use super::pick_installer;
+
+    #[test]
+    fn picks_by_processor() {
+        let both = vec!["https://x/AniBlox_0.2.0_arm64-setup.exe".to_string(), "https://x/AniBlox_0.2.0_x64-setup.exe".to_string()];
+        let want = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
+        assert!(pick_installer(&both).unwrap().contains(want));
+        let old = vec!["https://x/AniBlox_0.1.0_x64-setup.exe".to_string()];
+        assert!(pick_installer(&old).is_some());
+        assert_eq!(pick_installer(&[]), None);
+    }
 }

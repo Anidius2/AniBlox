@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
 
 /// Every action with its default keys; the order is the order in settings.
-pub const ACTIONS: [(&str, &str); 7] = [
+pub const ACTIONS: [(&str, &str); 8] = [
     ("rejoin", "Ctrl+Alt+R"),
     ("hop", "Ctrl+Alt+N"),
     ("friend", "Ctrl+Alt+J"),
@@ -16,6 +16,7 @@ pub const ACTIONS: [(&str, &str); 7] = [
     ("mute", "Ctrl+Alt+M"),
     ("window", "Ctrl+Alt+A"),
     ("kill", "Ctrl+Alt+Q"),
+    ("studio", "Ctrl+Alt+S"),
 ];
 
 pub fn defaults() -> BTreeMap<String, String> {
@@ -79,7 +80,8 @@ mod win {
         let keys = app.state::<SettingsStore>().get().hotkeys;
         let list: Vec<(String, (u32, u32))> = ACTIONS
             .iter()
-            .filter_map(|(a, _)| keys.get(*a).and_then(|k| parse(k)).map(|p| (a.to_string(), p)))
+            // an action added in a newer AniBlox gets its default keys until the player changes them
+            .filter_map(|(a, d)| keys.get(*a).map(String::as_str).or(Some(*d)).and_then(parse).map(|p| (a.to_string(), p)))
             .collect();
         if list.is_empty() {
             return;
@@ -118,6 +120,10 @@ fn run(app: &AppHandle, action: &str) {
     let tr = |r: &str, e: &str| if ru(app) { r.to_string() } else { e.to_string() };
     match action {
         "rejoin" | "hop" | "kill" => crate::tray::action(app, action),
+        "studio" => match crate::studio::open_last() {
+            Ok(name) => crate::notify::info(app, tr(&format!("Открываю в Studio: {name}"), &format!("Opening in Studio: {name}"))),
+            Err(e) => crate::notify::info(app, tr(&e, "Nothing was opened in Studio yet")),
+        },
         "window" => match app.get_webview_window("main") {
             Some(w) if w.is_focused().unwrap_or(false) && w.is_visible().unwrap_or(false) => {
                 let _ = w.destroy();

@@ -57,13 +57,26 @@ function shade(c: [number, number, number], amount: number): string {
   return toHex(c[0] + (t - c[0]) * a, c[1] + (t - c[1]) * a, c[2] + (t - c[2]) * a);
 }
 
-export function applyTheme(id: string, custom?: { enabled: boolean; accent: string; bg: string }) {
+export function applyTheme(id: string, custom?: { enabled: boolean; accent: string; bg: string }, studio = false) {
   const t = themeById(id);
   const root = document.documentElement;
   for (const [k, v] of Object.entries(t.vars)) root.style.setProperty(k, v);
   root.dataset.theme = t.id;
+  root.dataset.mode = studio ? "studio" : "play";
   root.style.colorScheme = t.light ? "light" : "dark";
-  if (!custom?.enabled) return;
+  if (custom?.enabled) applyCustom(t, root, custom);
+  if (studio) liftForStudio(t, root);
+}
+
+/** Studio mode: the same theme, one step lighter — a workshop rather than a game room. */
+function liftForStudio(t: Theme, root: HTMLElement) {
+  for (const [k, amount] of [["--bg", 0.05], ["--side", 0.06], ["--panel", 0.07], ["--line", 0.07]] as const) {
+    const c = hex(root.style.getPropertyValue(k) || t.vars[k]);
+    if (c) root.style.setProperty(k, shade(c, t.light ? -amount * 0.6 : amount));
+  }
+}
+
+function applyCustom(t: Theme, root: HTMLElement, custom: { enabled: boolean; accent: string; bg: string }) {
   const acc = hex(custom.accent);
   if (acc) {
     const light = (acc[0] * 299 + acc[1] * 587 + acc[2] * 114) / 1000 > 150;

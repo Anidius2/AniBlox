@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useLayoutEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { api, type Accounts } from "./api";
-import { isBusy, phaseText, PAGE_ORDER, useStore, type Page } from "./store";
+import { listen } from "@tauri-apps/api/event";
+import { api, studio, type Accounts, type StudioInstallProgress, type StudioStatus } from "./api";
+import { isBusy, phaseText, PAGE_ORDER, PLAY_PAGES, STUDIO_PAGES, useStore, type Page } from "./store";
 import { Icon } from "./components/Icon";
 import { Blocks, Brandmark } from "./components/Blocks";
 import type { Key } from "./i18n";
@@ -11,6 +12,8 @@ import { FastFlags } from "./pages/FastFlags";
 import { SettingsPage } from "./pages/Settings";
 import { Mods } from "./pages/Mods";
 import { Activity } from "./pages/Activity";
+import { Projects } from "./pages/StudioProjects";
+import { Plugins, Safety, StudioActivity, Tools } from "./pages/StudioMore";
 
 const tabs: Array<{ page: Page; icon: string; key: Key }> = [
   { page: "home", icon: "home", key: "nav.home" },
@@ -20,9 +23,18 @@ const tabs: Array<{ page: Page; icon: string; key: Key }> = [
   { page: "activity", icon: "activity", key: "nav.activity" },
 ];
 
+const studioTabs: Array<{ page: Page; icon: string; ru: string; en: string }> = [
+  { page: "projects", icon: "box", ru: "Проекты", en: "Projects" },
+  { page: "plugins", icon: "plug", ru: "Плагины", en: "Plugins" },
+  { page: "safety", icon: "shield", ru: "Защита", en: "Safety" },
+  { page: "tools", icon: "wrench", ru: "Инструменты", en: "Tools" },
+  { page: "sactivity", icon: "activity", ru: "Активность", en: "Activity" },
+];
+
 /** Page tabs with a highlight that slides from tab to tab. */
 function Tabs() {
-  const { t, page, go } = useStore();
+  const { t, L, page, go, mode } = useStore();
+  const list = mode === "studio" ? studioTabs.map((x) => ({ ...x, label: L(x.ru, x.en) })) : tabs.map((x) => ({ ...x, label: t(x.key) }));
   const wrap = useRef<HTMLElement | null>(null);
   const [pill, setPill] = useState<{ x: number; w: number } | null>(null);
   useLayoutEffect(() => {
@@ -33,14 +45,14 @@ function Tabs() {
     measure();
     window.addEventListener("resize", measure);
     return () => window.removeEventListener("resize", measure);
-  }, [page, t]);
+  }, [page, t, mode]);
   return (
-    <nav className="tabs" ref={wrap} aria-label="AniBlox">
+    <nav className="tabs" ref={wrap} aria-label="AniBlox" key={mode}>
       <span className={`tabs__pill ${pill ? "" : "tabs__pill--off"}`} style={pill ? { transform: `translateX(${pill.x}px)`, width: pill.w } : undefined} />
-      {tabs.map((n) => (
-        <button key={n.page} data-page={n.page} className={`tab ${page === n.page ? "tab--on" : ""}`} onClick={() => go(n.page)} aria-current={page === n.page ? "page" : undefined}>
+      {list.map((n, i) => (
+        <button key={n.page} data-page={n.page} style={{ ["--i" as string]: i }} className={`tab ${page === n.page ? "tab--on" : ""}`} onClick={() => go(n.page)} aria-current={page === n.page ? "page" : undefined}>
           <Icon name={n.icon} size={17} />
-          <span>{t(n.key)}</span>
+          <span>{n.label}</span>
         </button>
       ))}
     </nav>
@@ -133,14 +145,64 @@ function ContextMenu() {
   );
 }
 
+/** Top-left switch: play mode ↔ Studio mode. Dark like the theme; lights up in Studio mode. */
+function ModeSwitch() {
+  const { mode, switchMode, L, fail } = useStore();
+  const on = mode === "studio";
+  const label = on ? L("Режим Studio — нажми, чтобы вернуться к играм", "Studio mode — click to go back to games") : L("Режим Studio", "Studio mode");
+  return (
+    <button className={`modesw ${on ? "modesw--on" : ""}`} role="switch" aria-checked={on} aria-label={label} title={label}
+      onClick={() => void switchMode(on ? "play" : "studio").catch(fail)}>
+      <span className="modesw__knob" />
+    </button>
+  );
+}
+
+/** "Studio" under the name; slides in and out with the mode. */
+function StudioWord() {
+  const { mode } = useStore();
+  return <span className={`brand__studio ${mode === "studio" ? "brand__studio--on" : ""}`} aria-hidden={mode !== "studio"}>Studio</span>;
+}
+
+/** Moving the window by the top bar. Windows' own drag starts on a plain click too and
+ *  hides the cursor for a moment, so here the drag starts only once the mouse really moves. */
+function useWindowDrag() {
+  const win = getCurrentWindow();
+  const interactive = (t: EventTarget | null) => !!(t as HTMLElement | null)?.closest?.("button, a, input, select, textarea, [role=switch]");
+  return {
+    onMouseDown: (e: React.MouseEvent) => {
+      if (e.button !== 0 || e.detail > 1 || interactive(e.target)) return;
+      const x = e.clientX, y = e.clientY;
+      const move = (m: MouseEvent) => {
+        if (Math.abs(m.clientX - x) + Math.abs(m.clientY - y) < 4) return;
+        stop();
+        void win.startDragging().catch(() => {});
+      };
+      const stop = () => { window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", stop); };
+      window.addEventListener("mousemove", move);
+      window.addEventListener("mouseup", stop);
+    },
+    onDoubleClick: (e: React.MouseEvent) => {
+      if (!interactive(e.target)) void win.toggleMaximize().catch(() => {});
+    },
+  };
+}
+
 function TopBar() {
   const { t, page, go } = useStore();
   const win = getCurrentWindow();
+  const drag = useWindowDrag();
   return (
-    <header className="top" data-tauri-drag-region>
-      <div className="top__brand" data-tauri-drag-region>
-        <Brandmark />
-        <span>AniBlox</span>
+    <header className="top" onMouseDown={drag.onMouseDown} onDoubleClick={drag.onDoubleClick}>
+      <div className="top__brand">
+        <div className="brand__col">
+          <Brandmark />
+          <ModeSwitch />
+        </div>
+        <div className="brand__col brand__col--text">
+          <span>AniBlox</span>
+          <StudioWord />
+        </div>
       </div>
       <Tabs />
       <div className="top__right">
@@ -164,15 +226,29 @@ function TopBar() {
 }
 
 /** Thin bottom strip: only what's happening right now. */
+/** Studio's state for the status bar and the Studio pages. */
+export function useStudioStatus(): StudioStatus | null {
+  const [st, setSt] = useState<StudioStatus | null>(null);
+  useEffect(() => {
+    void studio.status().then(setSt).catch(() => {});
+    const off = listen<StudioStatus>("studio", (e) => setSt(e.payload));
+    const timer = setInterval(() => void studio.status().then(setSt).catch(() => {}), 10000);
+    return () => { void off.then((f) => f()); clearInterval(timer); };
+  }, []);
+  return st;
+}
+
 function StatusBar() {
-  const { t, L, status, launch, appUpdate, fail } = useStore();
+  const { t, L, status, launch, appUpdate, fail, mode } = useStore();
+  const st = useStudioStatus();
   const busy = isBusy(launch);
   const pct = launch.progress != null ? Math.round(launch.progress * 100) : null;
+  const studioText = !st ? "" : st.session?.name ? `${L("В Studio:", "In Studio:")} ${st.session.name}` : st.running ? L("Studio открыта", "Studio is open") : st.installed ? L("Studio готова", "Studio is ready") : L("Studio не установлена", "Studio isn't installed");
   return (
     <footer className="status">
-      <span className={`status__dot ${status?.robloxRunning ? "status__dot--live" : ""}`} />
+      <span className={`status__dot ${(mode === "studio" ? st?.running : status?.robloxRunning) ? "status__dot--live" : ""}`} />
       <span className="status__item">
-        {status?.robloxRunning ? t("home.running") : status?.installed ? `Roblox ${status.version}` : L("Roblox скачается при первом запуске", "Roblox downloads on first launch")}
+        {mode === "studio" ? studioText : status?.robloxRunning ? t("home.running") : status?.installed ? `Roblox ${status.version}` : L("Roblox скачается при первом запуске", "Roblox downloads on first launch")}
       </span>
       <span className="grow" />
       {busy && (
@@ -217,6 +293,50 @@ function Confirm() {
   );
 }
 
+/** Installing Studio: Roblox's installer downloads here with the block logo as progress. */
+function StudioInstall() {
+  const { studioInstall, setStudioInstall, L, update, fail, toast } = useStore();
+  const [p, setP] = useState<StudioInstallProgress>({ phase: "download", done: 0, total: 0, error: null });
+  const started = useRef(false);
+  useEffect(() => {
+    if (!studioInstall) { started.current = false; return; }
+    if (started.current) return;
+    started.current = true;
+    setP({ phase: "download", done: 0, total: 0, error: null });
+    const off = listen<StudioInstallProgress>("studio:install", (e) => setP(e.payload));
+    studio.install()
+      .then(async () => {
+        await update({ mode: "studio" });
+        toast(L("Roblox Studio установлена", "Roblox Studio is installed"), "ok");
+        setStudioInstall(false);
+      })
+      .catch((e) => { setP((x) => ({ ...x, phase: "error", error: String(e) })); fail(e); });
+    return () => { void off.then((f) => f()); };
+  }, [studioInstall, setStudioInstall, update, fail, toast, L]);
+  if (!studioInstall) return null;
+  const pct = p.total > 0 ? Math.min(100, Math.round((p.done / p.total) * 100)) : null;
+  const text = p.phase === "download" ? L("Скачиваю установщик Studio", "Downloading the Studio installer")
+    : p.phase === "install" ? L("Устанавливается в окне Roblox — дождись конца", "Installing in Roblox's window — wait for it to finish")
+    : p.phase === "error" ? (p.error ?? L("Не получилось", "Something went wrong"))
+    : L("Готово", "Done");
+  return (
+    <div className="modal" role="dialog" aria-modal="true">
+      <div className="modal__box sinst">
+        <div className={`sinst__mark ${p.phase === "error" ? "" : "sinst__mark--busy"}`}><Brandmark big /></div>
+        <h2>Roblox Studio</h2>
+        <p className="muted">{text}{pct != null && p.phase === "download" ? ` · ${pct}%` : ""}</p>
+        <span className="minibar sinst__bar"><i style={{ width: `${p.phase === "download" && pct != null ? pct : 100}%` }} className={p.phase === "install" || pct == null ? "minibar--busy" : ""} /></span>
+        {p.phase === "error" && (
+          <div className="modal__btns">
+            <button className="btn btn--ghost" onClick={() => setStudioInstall(false)}>{L("Закрыть", "Close")}</button>
+            <button className="btn" onClick={() => { setStudioInstall(false); setTimeout(() => setStudioInstall(true), 50); }}>{L("Ещё раз", "Try again")}</button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** The pointer position as --px/--py (-1…1) for the background and card tilt; one rAF per frame at most. */
 function usePointerVars() {
   useEffect(() => {
@@ -238,25 +358,57 @@ function usePointerVars() {
   }, []);
 }
 
+/** Switching modes: for a moment every color morphs instead of jumping, and the new mode's
+ *  first page rises in. Returns true while that switch is playing. */
+function useModeSwap(mode: string): boolean {
+  const last = useRef(mode);
+  const [swapping, setSwapping] = useState(false);
+  useEffect(() => {
+    if (last.current === mode) return;
+    last.current = mode;
+    const root = document.documentElement;
+    root.classList.add("mode-anim");
+    setSwapping(true);
+    const t = setTimeout(() => { root.classList.remove("mode-anim"); setSwapping(false); }, 1100);
+    return () => clearTimeout(t);
+  }, [mode]);
+  return swapping;
+}
+
 export function App() {
-  const { page, prevPage, settings } = useStore();
+  const { page, prevPage, settings, mode } = useStore();
   usePointerVars();
+  const swapping = useModeSwap(mode);
+  // pages slide in from the side of the tab you came from; a mode switch rises in instead.
+  // Fixed per page: if the class changed later, the page's entrance would replay (a visible twitch).
+  const dir = useMemo(
+    () => (swapping ? "mode" : PAGE_ORDER.indexOf(page) >= PAGE_ORDER.indexOf(prevPage) ? "right" : "left"),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [page],
+  );
+  // the frame between the mode flipping and its first page arriving: keep it under the veil
+  const stale = page !== "settings" && !(mode === "studio" ? (STUDIO_PAGES as Page[]) : (PLAY_PAGES as Page[])).includes(page);
   if (!settings) return <div className="shell" />;
-  // pages slide in from the side of the tab you came from
-  const dir = PAGE_ORDER.indexOf(page) >= PAGE_ORDER.indexOf(prevPage) ? "right" : "left";
   return (
     <div className="shell">
       <TopBar />
-      <Blocks className="stage__blocks" live page={PAGE_ORDER.indexOf(page)} />
+      <Blocks className={`stage__blocks ${mode === "studio" ? "blocks--grid" : ""}`} live page={PAGE_ORDER.indexOf(page)} />
+      {(swapping || stale) && <div className="modeveil" key={mode} aria-hidden="true" />}
       <main className={`stage stage--from-${dir}`} key={page}>
         {page === "home" && <Home />}
         {page === "games" && <Games />}
         {page === "flags" && <FastFlags />}
         {page === "mods" && <Mods />}
         {page === "activity" && <Activity />}
+        {page === "projects" && <Projects />}
+        {page === "plugins" && <Plugins />}
+        {page === "safety" && <Safety />}
+        {page === "tools" && <Tools />}
+        {page === "sactivity" && <StudioActivity />}
         {page === "settings" && <SettingsPage />}
       </main>
       <StatusBar />
+      <StudioInstall />
       <Confirm />
       <ContextMenu />
       <Toasts />

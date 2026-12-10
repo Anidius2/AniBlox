@@ -22,6 +22,8 @@ export interface Settings {
   hotkeys: Record<string, string>;
   updateRepo: string;
   customTheme: CustomTheme;
+  /** "play" = the usual launcher, "studio" = Roblox Studio mode */
+  mode: "play" | "studio";
 }
 
 export interface FavGame {
@@ -227,6 +229,58 @@ export interface CacheInfo {
   robloxTemp: number;
   logs: number;
 }
+
+// ───────── Studio mode ─────────
+export interface StudioSession { name: string; since: number }
+export interface StudioStatus { installed: boolean; running: boolean; session: StudioSession | null }
+export interface StudioInstallProgress { phase: "download" | "install" | "done" | "error"; done: number; total: number; error: string | null }
+export interface StudioRecent { kind: "place" | "file"; placeId: number; universeId: number; name: string; icon: string; path: string; last: number }
+export interface StudioProject { universeId: number; placeId: number; name: string; icon: string; group: string; groupId: number; public: boolean; updated: string }
+export interface LocalFile { path: string; name: string; size: number; modified: number; exists: boolean; pinned: boolean; backups: number }
+export interface BackupItem { file: string; at: number; size: number }
+export interface BackupSettings { enabled: boolean; everyMin: number; keep: number }
+export interface Plugin { name: string; on: boolean; size: number }
+export interface PluginsView { folder: string; list: Plugin[]; profiles: Record<string, string[]>; active: string }
+export interface StudioEntry { name: string; start: number; end: number }
+export interface StudioPrefs { discord: boolean; hasKey: boolean; uploadGroup: number; backup: BackupSettings }
+export interface Uploaded { assetId: string; kind: string; name: string }
+export interface RojoState { found: boolean; running: boolean; folder: string; port: number; folders: string[] }
+
+export const studio = {
+  status: () => invoke<StudioStatus>("studio_status"),
+  install: () => invoke<void>("studio_install"),
+  open: (o: { placeId?: number; universeId?: number; name?: string; icon?: string; path?: string } = {}) =>
+    invoke<void>("studio_open", { placeId: o.placeId ?? null, universeId: o.universeId ?? null, name: o.name ?? null, icon: o.icon ?? null, path: o.path ?? null }),
+  recent: () => invoke<StudioRecent[]>("studio_recent"),
+  forget: (r: StudioRecent) => invoke<StudioRecent[]>("studio_forget", { kind: r.kind, placeId: r.placeId, path: r.path }),
+  games: () => invoke<StudioProject[]>("studio_games"),
+  groups: () => invoke<Array<[number, string]>>("studio_groups"),
+  files: () => invoke<LocalFile[]>("studio_files"),
+  pin: (path: string, on: boolean) => invoke<LocalFile[]>("studio_pin", { path, on }),
+  autosaves: () => invoke<LocalFile[]>("studio_autosaves"),
+  saveCopy: (from: string, to: string) => invoke<void>("studio_save_copy", { from, to }),
+  backups: (path: string) => invoke<BackupItem[]>("studio_backups", { path }),
+  backupNow: (path: string) => invoke<BackupItem[]>("studio_backup_now", { path }),
+  restore: (path: string, file: string) => invoke<BackupItem[]>("studio_restore", { path, file }),
+  plugins: () => invoke<PluginsView>("studio_plugins"),
+  pluginSet: (name: string, on: boolean) => invoke<PluginsView>("studio_plugin_set", { name, on }),
+  pluginRemove: (name: string) => invoke<PluginsView>("studio_plugin_remove", { name }),
+  pluginAdd: (paths: string[]) => invoke<PluginsView>("studio_plugin_add", { paths }),
+  profileSave: (name: string) => invoke<PluginsView>("studio_profile_save", { name }),
+  profileApply: (name: string) => invoke<PluginsView>("studio_profile_apply", { name }),
+  profileDelete: (name: string) => invoke<PluginsView>("studio_profile_delete", { name }),
+  history: () => invoke<StudioEntry[]>("studio_history"),
+  clearHistory: () => invoke<void>("studio_clear_history"),
+  prefs: () => invoke<StudioPrefs>("studio_prefs"),
+  setPrefs: (p: { discord?: boolean; backup?: BackupSettings; uploadGroup?: number }) =>
+    invoke<StudioPrefs>("studio_set_prefs", { discord: p.discord ?? null, backup: p.backup ?? null, uploadGroup: p.uploadGroup ?? null }),
+  setKey: (key: string) => invoke<StudioPrefs>("studio_set_key", { key }),
+  upload: (path: string) => invoke<Uploaded>("studio_upload", { path }),
+  rojo: () => invoke<RojoState>("studio_rojo_state"),
+  rojoStart: (folder: string) => invoke<RojoState>("studio_rojo_start", { folder }),
+  rojoStop: () => invoke<RojoState>("studio_rojo_stop"),
+  openFolder: (which: "plugins" | "autosaves" | "backups" | "file", path?: string) => invoke<void>("studio_open_folder", { which, path: path ?? null }),
+};
 
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),

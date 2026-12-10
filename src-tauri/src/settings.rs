@@ -47,6 +47,8 @@ pub struct Settings {
     pub notify: NotifySettings,
     /// action → keys ("Ctrl+Alt+R"); empty = off
     pub hotkeys: std::collections::BTreeMap<String, String>,
+    /// "play" (the usual launcher) or "studio" (Roblox Studio mode)
+    pub mode: String,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, Value>,
 }
@@ -75,6 +77,7 @@ impl Default for Settings {
             autostart: false,
             notify: NotifySettings::default(),
             hotkeys: crate::hotkeys::defaults(),
+            mode: "play".into(),
             extra: Default::default(),
         }
     }
@@ -156,6 +159,10 @@ impl Default for NotifySettings {
 }
 
 impl Settings {
+    pub fn studio_mode(&self) -> bool {
+        self.mode == "studio"
+    }
+
     /// Russian interface: chosen explicitly, or "auto" on a Russian Windows (like the window does).
     pub fn is_ru(&self) -> bool {
         match self.lang.as_str() {
@@ -193,7 +200,12 @@ pub struct SettingsStore(Mutex<Settings>);
 
 impl SettingsStore {
     pub fn load() -> Self {
-        Self(Mutex::new(read_json(&path()).unwrap_or_default()))
+        let mut s: Settings = read_json(&path()).unwrap_or_default();
+        // actions added in a newer AniBlox get their default keys
+        for (action, keys) in crate::hotkeys::ACTIONS {
+            s.hotkeys.entry(action.to_string()).or_insert_with(|| keys.to_string());
+        }
+        Self(Mutex::new(s))
     }
 
     pub fn get(&self) -> Settings {
@@ -222,7 +234,7 @@ pub fn get_settings(store: tauri::State<'_, SettingsStore>) -> Settings {
 }
 
 #[tauri::command]
-pub fn set_settings(store: tauri::State<'_, SettingsStore>, patch: Value) -> Res<Settings> {
+pub fn set_settings(app: tauri::AppHandle, store: tauri::State<'_, SettingsStore>, patch: Value) -> Res<Settings> {
     // the folder is changed only through move_install_dir, which moves the files too
     let mut patch = patch;
     if let Some(obj) = patch.as_object_mut() {
@@ -231,7 +243,12 @@ pub fn set_settings(store: tauri::State<'_, SettingsStore>, patch: Value) -> Res
     if let Some(on) = patch.get("autostart").and_then(Value::as_bool) {
         crate::system::set_autostart(on)?;
     }
-    store.patch(patch)
+    let mode_changed = patch.get("mode").is_some();
+    let next = store.patch(patch)?;
+    if mode_changed {
+        crate::tray::refresh(&app);
+    }
+    Ok(next)
 }
 
 fn system_is_ru() -> bool {

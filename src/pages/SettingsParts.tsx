@@ -249,6 +249,7 @@ const HOTKEYS: Array<[string, string, string]> = [
   ["mute", "Выключить / включить звук Roblox", "Mute / unmute Roblox"],
   ["window", "Открыть / скрыть AniBlox", "Show / hide AniBlox"],
   ["kill", "Закрыть Roblox", "Close Roblox"],
+  ["studio", "Открыть последний проект в Studio", "Open the last project in Studio"],
 ];
 
 /** "Ctrl+Alt+R" from a key press; null while only modifiers are held. */

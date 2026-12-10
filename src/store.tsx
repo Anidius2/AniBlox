@@ -1,12 +1,17 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { api, errText, type Account, type AppUpdate, type FavGame, type LaunchState, type Settings, type Status } from "./api";
+import { api, errText, studio, type Account, type AppUpdate, type FavGame, type LaunchState, type Settings, type Status } from "./api";
 import { setSoundsEnabled, sfx } from "./sfx";
 import { resolveLang, translate, type Key } from "./i18n";
 import { applyTheme } from "./themes";
 
-export type Page = "home" | "games" | "flags" | "mods" | "activity" | "settings";
-export const PAGE_ORDER: Page[] = ["home", "games", "flags", "mods", "activity", "settings"];
+export type PlayPage = "home" | "games" | "flags" | "mods" | "activity";
+export type StudioPage = "projects" | "plugins" | "safety" | "tools" | "sactivity";
+export type Page = PlayPage | StudioPage | "settings";
+export const PLAY_PAGES: PlayPage[] = ["home", "games", "flags", "mods", "activity"];
+export const STUDIO_PAGES: StudioPage[] = ["projects", "plugins", "safety", "tools", "sactivity"];
+export const PAGE_ORDER: Page[] = [...PLAY_PAGES, ...STUDIO_PAGES, "settings"];
+export type Mode = "play" | "studio";
 
 interface Toast {
   id: number;
@@ -58,6 +63,12 @@ interface Store {
   confirm: (text: string) => Promise<boolean>;
   confirmReq: ConfirmReq | null;
   closeConfirm: (ok: boolean) => void;
+  mode: Mode;
+  /** switches the launcher between play and Studio mode (installs Studio first if asked) */
+  switchMode: (m: Mode) => Promise<void>;
+  /** Studio is being installed: the install window is open */
+  studioInstall: boolean;
+  setStudioInstall: (on: boolean) => void;
 }
 
 const Ctx = createContext<Store | null>(null);
@@ -99,6 +110,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [go]);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [confirmReq, setConfirmReq] = useState<ConfirmReq | null>(null);
+  const [studioInstall, setStudioInstall] = useState(false);
   const nextId = useRef(1);
 
   const lang = resolveLang(settings?.lang ?? "auto");
@@ -128,6 +140,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     api.account().then(setAccount).catch(() => {});
     refreshImages();
     const offAcc = listen<Account | null>("account", (e) => setAccount(e.payload));
+    // the tray can switch the mode too
+    const offMode = listen("mode", () => void api.getSettings().then(setSettings).catch(() => {}));
     void refreshStatus();
     const off = listen<LaunchState>("launch", (e) => {
       setLaunch(e.payload);
@@ -138,6 +152,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return () => {
       void off.then((f) => f());
       void offAcc.then((f) => f());
+      void offMode.then((f) => f());
       clearInterval(timer);
     };
   }, [fail, refreshStatus, refreshImages]);
@@ -155,7 +170,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!settings) return;
-    applyTheme(settings.theme, settings.customTheme);
+    applyTheme(settings.theme, settings.customTheme, settings.mode === "studio");
     document.documentElement.dataset.motion = settings.animations ? "on" : "off";
     setSoundsEnabled(settings.sounds);
     document.documentElement.lang = lang;
@@ -192,10 +207,43 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [confirmReq],
   );
 
+  const mode: Mode = settings?.mode === "studio" ? "studio" : "play";
+  // the page always belongs to the current mode (settings are shared)
+  useEffect(() => {
+    if (!settings) return;
+    const pages: Page[] = mode === "studio" ? STUDIO_PAGES : PLAY_PAGES;
+    if (pageRef.current !== "settings" && !pages.includes(pageRef.current)) {
+      setPrevPage(pageRef.current);
+      pageRef.current = pages[0];
+      setPage(pages[0]);
+    }
+  }, [mode, settings]);
+
+  const switchMode = useCallback(async (m: Mode) => {
+    if (m === "studio") {
+      const st = await studio.status().catch(() => null);
+      if (st && !st.installed) {
+        const ok = await new Promise<boolean>((resolve) =>
+          setConfirmReq({
+            text: lang === "ru"
+              ? "Roblox Studio не установлена. Установить? Скачается около 1 ГБ, установку проведёт официальный установщик Roblox."
+              : "Roblox Studio isn't installed. Install it? About 1 GB will download; Roblox's official installer does the setup.",
+            resolve,
+          }),
+        );
+        if (!ok) return;
+        setStudioInstall(true);
+        return; // the install window switches the mode once Studio is there
+      }
+    }
+    sfx.tab();
+    await update({ mode: m });
+  }, [lang, update]);
+
   const value: Store = {
     settings, lang, t, L, update, status, refreshStatus, launch, page, prevPage, go, openGame, showGame, account, setAccount,
     menu, openMenu, closeMenu, isFavorite, toggleFavorite, appUpdate, heroImage, splashImage, refreshImages,
-    toasts, toast, fail, confirm, confirmReq, closeConfirm,
+    toasts, toast, fail, confirm, confirmReq, closeConfirm, mode, switchMode, studioInstall, setStudioInstall,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

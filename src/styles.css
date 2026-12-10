@@ -680,3 +680,112 @@ textarea.input { resize: vertical; width: 100%; }
 @keyframes updBar { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
 .note__avatar--brand { display: grid; place-items: center; background: color-mix(in srgb, var(--accent) 12%, var(--bg)); }
 .note__mark--big { width: 34px; height: 34px; gap: 4px; }
+
+/* ================= Studio mode ================= */
+/* top-left switch: dark like the theme in play mode, lights up in Studio mode */
+/* brand: the logo with the mode switch under it, the name with "Studio" under it */
+.top__brand { gap: 9px; align-items: stretch; }
+.brand__col { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; }
+.brand__col--text { align-items: flex-start; justify-content: flex-start; gap: 0; padding-top: 4px; line-height: 14px; }
+.brand__studio { font-size: 9.5px; font-weight: 800; letter-spacing: .6px; text-transform: uppercase; color: var(--muted); line-height: 1; margin-top: -2px;
+  max-height: 0; opacity: 0; translate: -6px 0; filter: blur(3px);
+  transition: max-height .45s var(--spring), opacity .35s var(--ease), translate .45s var(--spring), filter .35s, color .35s; }
+.brand__studio--on { max-height: 12px; opacity: 1; translate: 0 0; filter: none; color: var(--text); }
+.modesw { pointer-events: auto; position: relative; width: 26px; height: 14px; border-radius: 99px; border: 1px solid var(--line); background: var(--bg); cursor: pointer; padding: 0; flex-shrink: 0; transition: background .35s var(--ease), border-color .35s, box-shadow .35s; }
+.modesw::before { content: ""; position: absolute; inset: -6px -8px; } /* a bigger, invisible hit area */
+.modesw:hover { border-color: var(--muted); }
+.modesw__knob { position: absolute; top: 2px; left: 2px; width: 8px; height: 8px; border-radius: 99px; background: var(--muted); transition: transform .5s var(--spring), background .35s, width .25s var(--ease); }
+.modesw--on { background: color-mix(in srgb, var(--text) 82%, var(--bg)); border-color: transparent; box-shadow: 0 0 0 3px color-mix(in srgb, var(--text) 10%, transparent), 0 0 14px -2px color-mix(in srgb, var(--text) 35%, transparent); }
+.modesw--on .modesw__knob { transform: translateX(12px); background: var(--bg); }
+.modesw:active .modesw__knob { width: 11px; }
+
+/* the switch itself: colors morph for a moment instead of jumping (colors only: moving
+   things keep their own transitions, so nothing has to catch up when this ends) */
+html.mode-anim, html.mode-anim *:not(.blocks__b) {
+  transition-property: background-color, border-color, color, box-shadow !important;
+  transition-duration: .6s !important; transition-timing-function: cubic-bezier(.16, 1, .3, 1) !important;
+}
+/* the new mode's first page: the page itself stays put (moving a whole page with animated,
+   shadowed pieces inside is heavy for the window's renderer and ends in a jerk); instead a
+   plain veil in the background color lifts off it — one cheap layer, smooth to the end */
+.stage--from-mode > :not(.blocks) { animation: none; }
+.modeveil { position: fixed; top: 56px; left: 0; right: 0; bottom: 30px; z-index: 5; pointer-events: none; background: var(--bg);
+  animation: veilOut .6s cubic-bezier(.16, 1, .3, 1) .05s both; will-change: opacity, transform; }
+@keyframes veilOut { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(-18px); } }
+/* the tabs swap one by one */
+.tabs .tab { animation: tabIn .55s var(--spring) both; animation-delay: calc(var(--i, 0) * 45ms); }
+@keyframes tabIn { from { opacity: 0; transform: translateY(-8px) scale(.9); } }
+
+/* narrow window: tabs keep only their icons so nothing runs into each other */
+@media (max-width: 1180px) {
+  .tab { padding: 7px 12px; }
+}
+@media (max-width: 1060px) {
+  .tab span { display: none; }
+  .tab { padding: 7px 12px; }
+}
+
+/* background: in Studio mode the floating blocks straighten up (spring), round off less
+   and an editor grid fades in behind them; going back reverses all of it */
+.stage__blocks::before { content: ""; position: absolute; inset: -40px; opacity: 0; scale: 1.08;
+  background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px);
+  background-size: 44px 44px;
+  translate: calc(var(--px, 0) * -6px) calc(var(--py, 0) * -6px);
+  transition: opacity .9s var(--ease), scale 1.1s var(--ease), translate 1s var(--ease);
+  -webkit-mask-image: radial-gradient(ellipse 70% 60% at 70% 30%, #000 0%, transparent 75%);
+          mask-image: radial-gradient(ellipse 70% 60% at 70% 30%, #000 0%, transparent 75%); }
+.blocks--grid::before { opacity: .55; scale: 1; }
+.blocks--live .blocks__b { transition: translate .9s var(--ease), rotate 1.3s var(--spring), border-radius .9s var(--ease), border-color .4s, scale .6s var(--spring); }
+/* the drift animation tilts each block by --r0; rotating back by the same angle stands it straight */
+.blocks--grid .blocks__b { rotate: calc(var(--r0, 0deg) * -1); border-radius: 14%; }
+.blocks--grid .blocks__glow { opacity: .6; }
+
+/* lists and pieces */
+.ggrid--small { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+.row.wrap, .wrap { flex-wrap: wrap; }
+.gap-l { gap: 18px; }
+.live-dot--off { background: var(--muted); opacity: .6; }
+.hrow--gone { opacity: .55; }
+.hrow--off .hrow__main { opacity: .5; }
+.hrow--click { cursor: pointer; transition: border-color .2s; }
+.hrow--click:hover { border-color: var(--muted); }
+.hrow__art--icon, .topg__art--icon { display: grid; place-items: center; color: var(--accent-hi); }
+.now__art--studio { color: var(--accent-hi); transform: rotate(0deg); border-style: dashed; }
+.icon-btn--on { color: var(--accent-hi); border-color: var(--accent); }
+.input--sm { padding: 5px 10px; font-size: 13px; width: 200px; }
+.chev { display: inline-grid; color: var(--muted); transform: rotate(-90deg); transition: transform .3s var(--spring); }
+.chev--open { transform: rotate(90deg); }
+.bk { display: flex; flex-direction: column; gap: 6px; }
+.bk__list { display: flex; flex-direction: column; gap: 4px; margin-left: 56px; padding: 8px 12px; border-left: 2px solid var(--line); animation: pop .35s var(--spring); }
+.bk__row { display: flex; align-items: center; gap: 10px; font-size: 13px; padding: 4px 0; }
+.bk__row svg { color: var(--accent-hi); }
+.bk__list > .linkbtn { align-self: flex-start; margin-top: 4px; }
+.keybox { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.keybox form { width: 100%; max-width: 520px; }
+.dropzone { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 26px; border-radius: var(--r-lg); border: 2px dashed var(--line); background: var(--bg); color: var(--text); cursor: pointer; transition: border-color .2s, transform .3s var(--spring), background .2s; }
+.dropzone svg { color: var(--accent-hi); transition: transform .3s var(--spring); }
+.dropzone:hover, .dropzone--over { border-color: var(--accent); }
+.dropzone:hover svg, .dropzone--over svg { transform: translateY(-4px); }
+.dropzone--over { transform: scale(1.01); background: color-mix(in srgb, var(--accent) 8%, var(--bg)); }
+.page--drop::after { content: ""; position: fixed; inset: 64px 12px 40px; border: 2px dashed var(--accent); border-radius: var(--r-lg); pointer-events: none; animation: pop .3s var(--spring); }
+
+/* installing Studio */
+.sinst { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; min-width: 340px; }
+.sinst h2 { font-size: 20px; }
+.sinst__mark { padding: 8px; }
+.sinst__mark--busy .brandmark i { animation: sinstHop 1.4s var(--spring) infinite; }
+.sinst__mark--busy .brandmark i:nth-child(2) { animation-delay: .12s; }
+.sinst__mark--busy .brandmark i:nth-child(3) { animation-delay: .24s; }
+.sinst__mark--busy .brandmark i:nth-child(4) { animation-delay: .36s; }
+@keyframes sinstHop { 0%, 60%, 100% { translate: 0 0; } 30% { translate: 0 -6px; } }
+.sinst__bar { width: 240px; height: 6px; }
+.now--compact { min-height: 0; }
+.now--compact .now__art { width: 92px; height: 92px; border-radius: 20px; }
+.now--compact .now__idle { padding: 6px 0; }
+/* Open Cloud key: step-by-step guide */
+.kguide { display: flex; flex-direction: column; gap: 10px; width: 100%; }
+.kguide__steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.kguide__steps li { display: flex; align-items: center; gap: 12px; padding: 9px 12px; border-radius: var(--r-md, 12px); background: var(--bg); border: 1px solid var(--line); font-size: 13px; line-height: 1.45; animation: pop .4s var(--spring) both; animation-delay: calc(var(--i, 0) * 40ms); }
+.kguide__num { flex-shrink: 0; width: 24px; height: 24px; border-radius: 8px; display: grid; place-items: center; font-family: var(--font-display); font-weight: 800; font-size: 12px; background: var(--panel); border: 1px solid var(--line); color: var(--accent-hi); }
+.kguide__open { margin-left: auto; padding: 5px 12px; font-size: 12px; }
+.keybox .small svg { vertical-align: -2px; }

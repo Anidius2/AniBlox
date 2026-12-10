@@ -50,7 +50,7 @@ fn vault_path() -> std::path::PathBuf {
 }
 
 #[cfg(windows)]
-mod dpapi {
+pub(crate) mod dpapi {
     use windows::Win32::Foundation::{LocalFree, HLOCAL};
     use windows::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectData, CRYPT_INTEGER_BLOB};
 
@@ -78,7 +78,7 @@ mod dpapi {
 }
 
 #[cfg(not(windows))]
-mod dpapi {
+pub(crate) mod dpapi {
     // only for building and testing outside Windows: no real protection there
     pub fn protect(d: &[u8]) -> Option<Vec<u8>> {
         Some(d.to_vec())

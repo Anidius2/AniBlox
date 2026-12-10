@@ -16,6 +16,7 @@ mod rsettings;
 mod servers;
 mod settings;
 mod shell;
+mod studio;
 mod system;
 mod tray;
 mod ui;
@@ -61,6 +62,7 @@ pub fn run() {
                 None => ui::open_main(app.handle()),
             }
             notify::start(app.handle());
+            studio::start(app.handle());
             hotkeys::reload(app.handle());
             system::check_on_start(app.handle());
             launch::watch_if_running(app.handle());
@@ -120,11 +122,45 @@ pub fn run() {
             servers::list_servers,
             servers::server_place,
             servers::friends_in_game,
+            studio::studio_status,
+            studio::studio_install,
+            studio::studio_open,
+            studio::studio_recent,
+            studio::studio_forget,
+            studio::studio_games,
+            studio::studio_groups,
+            studio::studio_files,
+            studio::studio_pin,
+            studio::studio_autosaves,
+            studio::studio_save_copy,
+            studio::studio_backups,
+            studio::studio_backup_now,
+            studio::studio_restore,
+            studio::studio_plugins,
+            studio::studio_plugin_set,
+            studio::studio_plugin_remove,
+            studio::studio_plugin_add,
+            studio::studio_profile_save,
+            studio::studio_profile_apply,
+            studio::studio_profile_delete,
+            studio::studio_history,
+            studio::studio_clear_history,
+            studio::studio_prefs,
+            studio::studio_set_prefs,
+            studio::studio_set_key,
+            studio::studio_upload,
+            studio::studio_rojo_state,
+            studio::studio_rojo_start,
+            studio::studio_rojo_stop,
+            studio::studio_open_folder,
         ])
         .build(tauri::generate_context!())
         .expect("error while building AniBlox");
 
     app.run(|app, event| {
+        if let RunEvent::Exit = event {
+            studio::shutdown();
+        }
         // closing the last window doesn't quit while Roblox is starting or running
         if let RunEvent::ExitRequested { code: None, api, .. } = event {
             if app.state::<launch::LaunchHub>().keep_alive() || ui::stay_in_tray(app) {

@@ -1,6 +1,6 @@
 [package]
 name = "aniblox"
-version = "0.1.0"
+version = "0.1.1"
 description = "AniBlox — Roblox launcher by Anidius"
 authors = ["Anidius"]
 edition = "2021"
@@ -20,7 +20,7 @@ tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # native-tls = the TLS built into Windows (schannel): smaller exe, nothing to compile in C
-reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls", "multipart"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 md-5 = "0.10"

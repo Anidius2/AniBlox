@@ -16,6 +16,11 @@ mod imp {
 
     /// Process ids of every running Roblox player.
     pub fn roblox_pids() -> Vec<u32> {
+        pids_of(ROBLOX_EXE)
+    }
+
+    /// Process ids of every running process with this exe name.
+    pub fn pids_of(exe: &str) -> Vec<u32> {
         let mut out = Vec::new();
         unsafe {
             let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
@@ -24,7 +29,7 @@ mod imp {
                 loop {
                     let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
                     let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
-                    if name.eq_ignore_ascii_case(ROBLOX_EXE) {
+                    if name.eq_ignore_ascii_case(exe) {
                         out.push(entry.th32ProcessID);
                     }
                     if Process32NextW(snap, &mut entry).is_err() {
@@ -78,6 +83,35 @@ mod imp {
         title.starts_with("Roblox") && (r.right - r.left) > 300 && (r.bottom - r.top) > 200
     }
 
+    struct Titles {
+        pid: u32,
+        out: Vec<String>,
+    }
+
+    unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        use windows::Win32::UI::WindowsAndMessaging::GetWindowTextW;
+        let t = &mut *(lparam.0 as *mut Titles);
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == t.pid && IsWindowVisible(hwnd).as_bool() {
+            let mut buf = [0u16; 512];
+            let n = GetWindowTextW(hwnd, &mut buf);
+            if n > 0 {
+                t.out.push(String::from_utf16_lossy(&buf[..n as usize]));
+            }
+        }
+        BOOL(1)
+    }
+
+    /// Titles of the visible windows of a process.
+    pub fn window_titles(pid: u32) -> Vec<String> {
+        let mut t = Titles { pid, out: Vec::new() };
+        unsafe {
+            let _ = EnumWindows(Some(collect), LPARAM(&mut t as *mut Titles as isize));
+        }
+        t.out
+    }
+
     /// Lets a freshly started process take the foreground for its first window (AniBlox can
     /// hand this right over only while it is in front itself).
     pub fn allow_foreground(pid: u32) {
@@ -121,6 +155,12 @@ mod imp {
     pub fn roblox_pids() -> Vec<u32> {
         Vec::new()
     }
+    pub fn pids_of(_exe: &str) -> Vec<u32> {
+        Vec::new()
+    }
+    pub fn window_titles(_pid: u32) -> Vec<String> {
+        Vec::new()
+    }
     #[allow(dead_code)]
     pub fn has_window(_pid: u32) -> bool {
         true
@@ -132,7 +172,7 @@ mod imp {
     }
 }
 
-pub use imp::{allow_foreground, bring_to_front, has_game_window, roblox_pids};
+pub use imp::{allow_foreground, bring_to_front, has_game_window, pids_of, roblox_pids, window_titles};
 
 pub fn roblox_running() -> bool {
     !roblox_pids().is_empty()
