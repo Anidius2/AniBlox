@@ -39,6 +39,8 @@ pub struct Session {
 pub struct HistoryEntry {
     pub place_id: u64,
     pub universe_id: u64,
+    /// the game's start place, where "Play" should go (0 in entries from older versions)
+    pub root_place_id: u64,
     pub name: String,
     pub creator: String,
     pub icon: String,
@@ -249,6 +251,7 @@ fn finish_session(app: &AppHandle) {
             HistoryEntry {
                 place_id: ended.place_id,
                 universe_id: ended.universe_id.max(g.universe_id),
+                root_place_id: g.root_place_id,
                 name: g.name,
                 creator: g.creator,
                 icon: g.icon,
@@ -260,6 +263,9 @@ fn finish_session(app: &AppHandle) {
                 end: now(),
             },
         );
+        if let Some(e) = h.first() {
+            crate::hooks::session_ended(&e.name, if e.root_place_id > 0 { e.root_place_id } else { e.place_id }, &e.icon, (e.end - e.start) / 60, &e.location);
+        }
         h.truncate(HISTORY_MAX);
         let _ = write_json(&history_path(), &h);
         let _ = app.emit("history", ());

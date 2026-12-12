@@ -11,6 +11,8 @@ use std::time::Duration;
 pub struct GameInfo {
     pub place_id: u64,
     pub universe_id: u64,
+    /// the game's start place (a game can have several places: lobby, matches…)
+    pub root_place_id: u64,
     pub name: String,
     pub creator: String,
     pub icon: String,
@@ -33,6 +35,7 @@ pub async fn game_info(place_id: u64) -> Res<GameInfo> {
     Ok(GameInfo {
         place_id,
         universe_id,
+        root_place_id: g["rootPlaceId"].as_u64().unwrap_or(place_id),
         name: g["name"].as_str().unwrap_or("").to_string(),
         creator: g["creator"]["name"].as_str().unwrap_or("").to_string(),
         icon: icon.ok().and_then(|i| i["data"][0]["imageUrl"].as_str().map(String::from)).unwrap_or_default(),
@@ -46,6 +49,16 @@ pub fn place_from_link(link: &str) -> Option<u64> {
     let decoded = crate::util::percent_decode(&crate::util::percent_decode(link));
     let re = regex::Regex::new(r"(?i)placeid[=:](\d+)").ok()?;
     re.captures(&decoded)?.get(1)?.as_str().parse().ok()
+}
+
+/// The game's wide cover (the first picture on its Roblox page), for the "Let's go" panel.
+#[tauri::command]
+pub async fn game_thumbnail(place_id: u64) -> Res<String> {
+    let client = crate::deploy::http();
+    let uni = get(&client, format!("https://apis.roblox.com/universes/v1/places/{place_id}/universe")).await?;
+    let universe_id = uni["universeId"].as_u64().ok_or("Игра не найдена")?;
+    let v = get(&client, format!("https://thumbnails.roblox.com/v1/games/multiget/thumbnails?universeIds={universe_id}&countPerUniverse=1&defaults=true&size=768x432&format=Png&isCircular=false")).await?;
+    v["data"][0]["thumbnails"][0]["imageUrl"].as_str().filter(|u| !u.is_empty()).map(String::from).ok_or_else(|| "У игры нет обложки".into())
 }
 
 #[tauri::command]

@@ -9,6 +9,7 @@ export interface Settings {
   handleLinks: boolean;
   multiInstance: boolean;
   animations: boolean;
+  glass: boolean;
   sounds: boolean;
   mods: ModSettings;
   discord: DiscordSettings;
@@ -24,12 +25,18 @@ export interface Settings {
   customTheme: CustomTheme;
   /** "play" = the usual launcher, "studio" = Roblox Studio mode */
   mode: "play" | "studio";
+  /** friends whose servers random picks may put you on */
+  joinFriends: number[];
+  /** game dropped onto the "Let's go" panel */
+  heroGame: FavGame | null;
 }
 
 export interface FavGame {
   placeId: number;
   name: string;
   icon: string;
+  /** wide cover, only for the game on the "Let's go" panel */
+  thumb?: string;
 }
 
 export interface CustomTheme {
@@ -108,6 +115,19 @@ export interface Server {
   ping: number;
 }
 
+export interface NetReport {
+  /** active VPN-like adapters */
+  vpns: string[];
+  /** the VPN adapter Roblox's game traffic goes through */
+  robloxVia: string | null;
+  /** system proxy, if on */
+  proxy: string | null;
+  /** running VPN / proxy / DPI programs */
+  tools: string[];
+  dnsMs: number | null;
+  httpMs: number | null;
+}
+
 export interface ServerPlace {
   city: string;
   country: string;
@@ -117,6 +137,60 @@ export interface ServerPlace {
   /** true = really pinged, false = estimated from distance */
   measured: boolean;
 }
+
+export interface Friend {
+  id: number;
+  name: string;
+  displayName: string;
+  avatar: string;
+  /** 0 offline, 1 online, 2 in a game, 3 in Studio */
+  status: number;
+  game: string;
+  placeId: number;
+  rootPlaceId: number;
+  jobId: string;
+}
+
+export interface Profile extends Omit<Friend, "avatar"> {
+  description: string;
+  created: string;
+  verified: boolean;
+  banned: boolean;
+  friends: number;
+  followers: number;
+  following: number;
+  avatar: string;
+  head: string;
+  wearing: { id: number; name: string; kind: string; icon: string }[];
+  games: { placeId: number; universeId: number; name: string; icon: string; visits: number }[];
+  groups: { id: number; name: string; role: string; members: number; icon: string }[];
+  badges: { name: string; icon: string }[];
+  pastNames: string[];
+  isFriend: boolean;
+}
+
+export interface HookEvents { game: boolean; online: boolean; session: boolean; update: boolean; players: boolean }
+export interface HooksView {
+  hasWebhook: boolean;
+  webhookHint: string;
+  events: HookEvents;
+  people: { id: number; name: string }[];
+  games: { universeId: number; placeId: number; name: string; players: number }[];
+  cloud: boolean;
+  cloudSignin: boolean;
+}
+
+export interface Look {
+  assets: { id: number; meta?: unknown }[];
+  bodyColors: Record<string, string> | null;
+  scales: Record<string, number> | null;
+  avatarType: string;
+}
+export interface Worn { id: number; name: string; typeId: number; icon: string }
+export interface AvatarNow { look: Look; worn: Worn[] }
+export interface InvItem { id: number; name: string; icon: string }
+export interface SavedLook { id: string; name: string; look: Look; image: string; saved: number }
+export interface Wardrobe { saved: SavedLook[]; perGame: Record<string, string>; gameNames: Record<string, string> }
 
 export interface FriendInGame {
   id: number;
@@ -144,6 +218,8 @@ export interface Session {
 export interface HistoryEntry {
   placeId: number;
   universeId: number;
+  /** the game's start place (0 in older entries) */
+  rootPlaceId: number;
   name: string;
   creator: string;
   icon: string;
@@ -316,7 +392,36 @@ export const api = {
   servers: (placeId: number, order: "Asc" | "Desc", cursor?: string | null) =>
     invoke<{ servers: Server[]; next: string | null }>("list_servers", { placeId, order, cursor: cursor ?? null }),
   serverPlace: (placeId: number, jobId: string) => invoke<ServerPlace>("server_place", { placeId, jobId }),
+  serversWarmup: () => invoke<void>("servers_warmup"),
+  netCheck: (measure: boolean) => invoke<NetReport>("net_check", { measure }),
+  netOpenSettings: (page: "proxy" | "vpn") => invoke<void>("net_open_settings", { page }),
   friendsInGame: () => invoke<FriendInGame[]>("friends_in_game"),
+  /** A random open server, never one with friends you didn't allow; null = the game has no open servers. */
+  friendsAll: () => invoke<Friend[]>("friends_all"),
+  userProfile: (userId: number) => invoke<Profile>("user_profile", { userId }),
+  unfriend: (userId: number) => invoke<void>("unfriend", { userId }),
+  searchUsers: (query: string) => invoke<Friend[]>("search_users", { query }),
+  avatarCurrent: () => invoke<AvatarNow>("avatar_current"),
+  avatarImage: (redraw: boolean) => invoke<string>("avatar_image", { redraw }),
+  avatarInventory: (typeId: number, cursor?: string | null) => invoke<{ items: InvItem[]; next: string | null }>("avatar_inventory", { typeId, cursor: cursor ?? null }),
+  avatarApply: (look: Look) => invoke<void>("avatar_apply", { look }),
+  avatarOutfits: () => invoke<{ id: number; name: string; icon: string }[]>("avatar_outfits"),
+  avatarOutfitWear: (id: number) => invoke<void>("avatar_outfit_wear", { id }),
+  avatarWardrobe: () => invoke<Wardrobe>("avatar_wardrobe"),
+  avatarSave: (name: string, look: Look, image: string) => invoke<Wardrobe>("avatar_save", { name, look, image }),
+  avatarDelete: (id: string) => invoke<Wardrobe>("avatar_delete", { id }),
+  avatarForGame: (placeId: number, game: string, outfit: string | null) => invoke<Wardrobe>("avatar_for_game", { placeId, game, outfit }),
+  avatarOwned: (assetIds: number[]) => invoke<number[]>("avatar_owned", { assetIds }),
+  avatarOfUser: (userId: number) => invoke<AvatarNow>("avatar_of_user", { userId }),
+  hooksGet: () => invoke<HooksView>("hooks_get"),
+  hooksSetWebhook: (url: string) => invoke<HooksView>("hooks_set_webhook", { url }),
+  hooksTest: () => invoke<void>("hooks_test"),
+  hooksSet: (events: HookEvents, people: HooksView["people"], games: HooksView["games"]) => invoke<HooksView>("hooks_set", { events, people, games }),
+  cloudConnect: (token: string, signin: boolean) => invoke<HooksView>("cloud_connect", { token, signin }),
+  cloudDisconnect: () => invoke<HooksView>("cloud_disconnect"),
+  cloudSetSignin: (on: boolean) => invoke<HooksView>("cloud_set_signin", { on }),
+  gameThumbnail: (placeId: number) => invoke<string>("game_thumbnail", { placeId }),
+  pickServer: (placeId: number, exclude?: string | null) => invoke<string | null>("pick_server", { placeId, exclude: exclude ?? null }),
   accounts: () => invoke<Accounts>("accounts"),
   switchAccount: (id: number) => invoke<Accounts>("switch_account", { id }),
   removeAccount: (id: number) => invoke<Accounts>("remove_account", { id }),
@@ -363,14 +468,16 @@ export function gameUrl(placeId: number): string {
   return `https://www.roblox.com/games/${placeId}`;
 }
 
-/** Jumps to a different public server of the same game (random among the not-full ones). */
+/** Jumps to a different public server of the same game (random among the not-full ones,
+ *  never a friend's server unless that friend is allowed). */
 export async function hopServer(placeId: number, exclude?: string | null): Promise<void> {
-  const page = await api.servers(placeId, "Desc");
-  const open = page.servers.filter((s) => s.id !== exclude && s.playing < s.maxPlayers);
-  // prefer servers with people in them but some room left
-  const lively = open.filter((s) => s.playing > 0 && s.playing <= s.maxPlayers - 2);
-  const pool = lively.length ? lively : open;
-  if (!pool.length) throw new Error("Свободных серверов не нашлось");
-  const pick = pool[Math.floor(Math.random() * pool.length)];
-  await api.launch(serverLink(placeId, pick.id));
+  const job = await api.pickServer(placeId, exclude);
+  if (!job) throw new Error("Свободных серверов не нашлось");
+  await api.launch(serverLink(placeId, job));
+}
+
+/** "Play" on a game: a random server picked the same way; a game with no open servers starts normally. */
+export async function playRandom(placeId: number): Promise<void> {
+  const job = await api.pickServer(placeId);
+  await api.launch(job ? serverLink(placeId, job) : String(placeId));
 }

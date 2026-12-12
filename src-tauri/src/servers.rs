@@ -68,8 +68,9 @@ pub struct Place {
     pub measured: bool,
 }
 
-/// Round trip from this PC to the server's address (ICMP echo, best of two).
-/// Some Roblox addresses don't answer pings; then None.
+/// Round trip from this PC to the server's address (ICMP echo).
+/// One probe with a short timeout; a second one only if the first answered (best of two).
+/// Many Roblox addresses don't answer pings at all; then None.
 #[cfg(windows)]
 fn icmp_ping(ip: &str) -> Option<u32> {
     use windows::Win32::NetworkManagement::IpHelper::{IcmpCloseHandle, IcmpCreateFile, IcmpSendEcho, ICMP_ECHO_REPLY};
@@ -80,13 +81,13 @@ fn icmp_ping(ip: &str) -> Option<u32> {
         let data = [0u8; 32];
         let mut reply = vec![0u8; std::mem::size_of::<ICMP_ECHO_REPLY>() + data.len() + 8];
         let mut best: Option<u32> = None;
-        for _ in 0..2 {
-            let n = IcmpSendEcho(h, dest, data.as_ptr() as *const _, data.len() as u16, None, reply.as_mut_ptr() as *mut _, reply.len() as u32, 700);
-            if n > 0 {
-                let r = &*(reply.as_ptr() as *const ICMP_ECHO_REPLY);
-                if r.Status == 0 {
-                    best = Some(best.map_or(r.RoundTripTime, |b: u32| b.min(r.RoundTripTime)));
-                }
+        for timeout in [450u32, 300] {
+            let n = IcmpSendEcho(h, dest, data.as_ptr() as *const _, data.len() as u16, None, reply.as_mut_ptr() as *mut _, reply.len() as u32, timeout);
+            let r = &*(reply.as_ptr() as *const ICMP_ECHO_REPLY);
+            if n > 0 && r.Status == 0 {
+                best = Some(best.map_or(r.RoundTripTime, |b: u32| b.min(r.RoundTripTime)));
+            } else if best.is_none() {
+                break; // silent address: don't wait a second time
             }
         }
         let _ = IcmpCloseHandle(h);
@@ -105,30 +106,98 @@ fn estimate_ping(km: u32) -> u32 {
     (km as f64 * 2.0 * 2.0 / 200.0 + 15.0) as u32
 }
 
+/// Answers per server (job id) for this run of the app.
 fn cache() -> &'static Mutex<HashMap<String, Place>> {
     static C: OnceLock<Mutex<HashMap<String, Place>>> = OnceLock::new();
     C.get_or_init(Default::default)
 }
 
-async fn ip_loc(ip: Option<&str>) -> Option<(String, String, f64, f64)> {
-    let url = match ip {
+/// The /24 network of an address. Servers in one /24 sit in one data centre,
+/// so its city is looked up once and its ping answer is shared.
+fn subnet(ip: &str) -> String {
+    ip.rsplit_once('.').map(|(a, _)| a.to_string()).unwrap_or_else(|| ip.to_string())
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
+struct Geo {
+    city: String,
+    country: String,
+    lat: f64,
+    lon: f64,
+}
+
+/// City of each data-centre network, kept on disk: Roblox data centres don't move,
+/// so after the first visit locations appear instantly.
+fn geo_cache() -> &'static Mutex<HashMap<String, Geo>> {
+    static C: OnceLock<Mutex<HashMap<String, Geo>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(crate::util::read_json(&geo_path()).unwrap_or_default()))
+}
+
+fn geo_path() -> std::path::PathBuf {
+    crate::util::data_dir().join("server-geo.json")
+}
+
+/// Networks that didn't answer a ping this run: their servers skip straight to the estimate.
+fn silent() -> &'static Mutex<std::collections::HashSet<String>> {
+    static S: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
+    S.get_or_init(Default::default)
+}
+
+async fn fetch_json(url: &str) -> Option<serde_json::Value> {
+    crate::deploy::http().get(url).timeout(Duration::from_secs(5)).send().await.ok()?.error_for_status().ok()?.json().await.ok()
+}
+
+/// City, country and coordinates of an address (or of this PC when `ip` is None).
+/// ipinfo.io first; ipwho.is if ipinfo refuses (it limits free requests).
+async fn ip_loc(ip: Option<&str>) -> Option<Geo> {
+    let a = match ip {
         Some(ip) => format!("https://ipinfo.io/{ip}/json"),
         None => "https://ipinfo.io/json".to_string(),
     };
-    let v: serde_json::Value = crate::deploy::http().get(url).timeout(Duration::from_secs(8)).send().await.ok()?.json().await.ok()?;
-    let (lat, lon) = v["loc"].as_str()?.split_once(',')?;
-    Some((v["city"].as_str().unwrap_or("").into(), v["country"].as_str().unwrap_or("").into(), lat.parse().ok()?, lon.parse().ok()?))
+    if let Some(v) = fetch_json(&a).await {
+        if let Some((lat, lon)) = v["loc"].as_str().and_then(|l| l.split_once(',')) {
+            if let (Ok(lat), Ok(lon)) = (lat.parse(), lon.parse()) {
+                return Some(Geo { city: v["city"].as_str().unwrap_or("").into(), country: v["country"].as_str().unwrap_or("").into(), lat, lon });
+            }
+        }
+    }
+    let b = format!("https://ipwho.is/{}", ip.unwrap_or(""));
+    let v = fetch_json(&b).await?;
+    if v["success"].as_bool() == Some(false) {
+        return None;
+    }
+    Some(Geo {
+        city: v["city"].as_str().unwrap_or("").into(),
+        country: v["country_code"].as_str().unwrap_or("").into(),
+        lat: v["latitude"].as_f64()?,
+        lon: v["longitude"].as_f64()?,
+    })
 }
 
-async fn me() -> Option<(f64, f64)> {
-    static ME: OnceLock<Mutex<Option<(f64, f64)>>> = OnceLock::new();
-    let m = ME.get_or_init(Default::default);
-    if let Some(v) = *m.lock().ok()? {
-        return Some(v);
+/// Location of a server address, from the disk cache when its network is known.
+async fn server_geo(ip: &str) -> Option<Geo> {
+    let net = subnet(ip);
+    if let Some(g) = geo_cache().lock().ok().and_then(|c| c.get(&net).cloned()) {
+        return Some(g);
     }
-    let (_, _, a, b) = ip_loc(None).await?;
-    *m.lock().ok()? = Some((a, b));
-    Some((a, b))
+    let g = ip_loc(Some(ip)).await?;
+    if let Ok(mut c) = geo_cache().lock() {
+        c.insert(net, g.clone());
+        let _ = crate::util::write_json(&geo_path(), &*c);
+    }
+    Some(g)
+}
+
+/// This PC's location, looked up once per run (a lookup in flight is shared, not repeated).
+async fn me() -> Option<(f64, f64)> {
+    static ME: tokio::sync::OnceCell<Option<(f64, f64)>> = tokio::sync::OnceCell::const_new();
+    *ME.get_or_init(|| async { ip_loc(None).await.map(|g| (g.lat, g.lon)) }).await
+}
+
+/// Starts finding this PC's location early, so the first server row doesn't wait for it.
+#[tauri::command]
+pub async fn servers_warmup() {
+    let _ = me().await;
 }
 
 fn km(a: (f64, f64), b: (f64, f64)) -> u32 {
@@ -167,10 +236,24 @@ pub async fn server_place(place_id: u64, job_id: String) -> Res<Place> {
         let msg = v["message"].as_str().unwrap_or("сервер не ответил");
         return Err(format!("Не удалось узнать регион: {msg}"));
     };
-    let (city, country, lat, lon) = ip_loc(Some(&ip)).await.ok_or("Не удалось определить город сервера")?;
-    let dist = me().await.map(|m| km(m, (lat, lon))).unwrap_or(0);
+    // city, this PC's location and the ping all at once
+    let net = subnet(&ip);
+    let skip_ping = silent().lock().map(|s| s.contains(&net)).unwrap_or(false);
     let ip2 = ip.clone();
-    let measured = tokio::task::spawn_blocking(move || icmp_ping(&ip2)).await.ok().flatten();
+    let (geo, mine, measured) = tokio::join!(server_geo(&ip), me(), async move {
+        if skip_ping {
+            None
+        } else {
+            tokio::task::spawn_blocking(move || icmp_ping(&ip2)).await.ok().flatten()
+        }
+    });
+    if measured.is_none() && !skip_ping {
+        if let Ok(mut s) = silent().lock() {
+            s.insert(net);
+        }
+    }
+    let Geo { city, country, lat, lon } = geo.ok_or("Не удалось определить город сервера")?;
+    let dist = mine.map(|m| km(m, (lat, lon))).unwrap_or(0);
     let (ping, measured) = match measured {
         Some(ms) => (ms.max(1), true),
         None if dist > 0 => (estimate_ping(dist), false),
@@ -268,9 +351,85 @@ mod tests {
     }
 
     #[test]
+    fn subnets() {
+        assert_eq!(subnet("128.116.5.27"), "128.116.5");
+    }
+
+    #[test]
     fn distance() {
         // Tashkent → Frankfurt is about 4 300 km
         let d = km((41.31, 69.28), (50.11, 8.68));
         assert!((4100..4500).contains(&d), "{d}");
     }
+}
+
+/// Servers of a place that have friends in them, with which friends (if Roblox says).
+/// Two sources: friends' presence (when they don't hide it) and Roblox's own list of
+/// servers with friends (works even when presence is hidden).
+async fn friend_servers(place_id: u64) -> Vec<(String, Vec<u64>)> {
+    let mut out: Vec<(String, Vec<u64>)> = Vec::new();
+    let mut add = |job: String, id: Option<u64>| {
+        if job.is_empty() {
+            return;
+        }
+        match out.iter_mut().find(|(j, _)| *j == job) {
+            Some((_, ids)) => ids.extend(id),
+            None => out.push((job, id.into_iter().collect())),
+        }
+    };
+    if !auth::is_signed_in() {
+        return out;
+    }
+    let url = format!("https://games.roblox.com/v1/games/{place_id}/servers/Friend?limit=100");
+    let (presence, listed) = tokio::join!(friends_in_game(), auth::get_json(&url));
+    for f in presence.unwrap_or_default() {
+        if f.place_id == place_id || f.root_place_id == place_id {
+            add(f.job_id, Some(f.id));
+        }
+    }
+    for s in listed.ok().and_then(|v| v["data"].as_array().cloned()).unwrap_or_default() {
+        let job = s["id"].as_str().unwrap_or("").to_string();
+        let ids: Vec<u64> = s["players"].as_array().map(|a| a.iter().filter_map(|p| p["id"].as_u64()).collect()).unwrap_or_default();
+        if ids.is_empty() {
+            add(job, None);
+        } else {
+            for id in ids {
+                add(job.clone(), Some(id));
+            }
+        }
+    }
+    out
+}
+
+/// A random public server with free places for "Random server" / "Another server" / "Play".
+/// Servers with friends are skipped unless every friend there is one the player allowed
+/// (`allowed`); a server whose friends Roblox doesn't name is skipped too.
+/// Ok(None): the game has no open public servers at all (a plain launch makes a new one).
+pub async fn pick(place_id: u64, exclude: Option<&str>, allowed: &[u64]) -> Res<Option<String>> {
+    let (page, friends) = tokio::join!(list_servers(place_id, "Desc".into(), None), friend_servers(place_id));
+    let page = page?;
+    let avoid: Vec<&str> = friends
+        .iter()
+        .filter(|(_, ids)| ids.is_empty() || ids.iter().any(|id| !allowed.contains(id)))
+        .map(|(j, _)| j.as_str())
+        .collect();
+    let open: Vec<&Server> = page.servers.iter().filter(|s| Some(s.id.as_str()) != exclude && s.playing < s.max_players).collect();
+    if open.is_empty() {
+        return Ok(None);
+    }
+    let free: Vec<&Server> = open.iter().copied().filter(|s| !avoid.contains(&s.id.as_str())).collect();
+    if free.is_empty() {
+        return Err("Все свободные серверы — с друзьями. Отметь друга правым кликом, чтобы к нему можно было попадать".into());
+    }
+    // people in it, but some room left
+    let lively: Vec<&Server> = free.iter().copied().filter(|s| s.playing > 0 && s.playing + 2 <= s.max_players).collect();
+    let pool = if lively.is_empty() { &free } else { &lively };
+    let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos() as usize).unwrap_or(0);
+    Ok(Some(pool[n % pool.len()].id.clone()))
+}
+
+#[tauri::command]
+pub async fn pick_server(place_id: u64, exclude: Option<String>, store: tauri::State<'_, crate::settings::SettingsStore>) -> Res<Option<String>> {
+    let allowed = store.get().join_friends;
+    pick(place_id, exclude.as_deref(), &allowed).await
 }

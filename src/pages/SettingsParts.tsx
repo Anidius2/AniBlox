@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, type AppUpdate, type RobloxSettings } from "../api";
+import { api, type AppUpdate, type NetReport, type RobloxSettings } from "../api";
 import { Icon } from "../components/Icon";
 import { useStore } from "../store";
 import { sfx } from "../sfx";
@@ -297,6 +297,112 @@ export function Hotkeys() {
         </div>
       ))}
       <p className="muted small">{L("Работают и в Roblox. Esc — отмена, Backspace — выключить.", "Work in Roblox too. Esc cancels, Backspace turns a key off.")}</p>
+    </section>
+  );
+}
+
+const DPI_TOOLS = ["GoodbyeDPI", "zapret", "ByeDPI"];
+
+type Finding = { level: "ok" | "info" | "warn"; title: string; tip?: string; action?: { label: string; run: () => void } };
+
+/** What on this PC slows Roblox down: VPN routes, proxy, DPI tools, slow answers. */
+export function NetCheck() {
+  const { L, fail } = useStore();
+  const [r, setR] = useState<NetReport | null>(null);
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    setBusy(true);
+    try {
+      setR(await api.netCheck(true));
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  useEffect(() => void run(), []);
+
+  const found: Finding[] = [];
+  if (r) {
+    if (r.robloxVia) {
+      found.push({
+        level: "warn",
+        title: L(`Roblox идёт через VPN «${r.robloxVia}»`, `Roblox goes through the VPN "${r.robloxVia}"`),
+        tip: L("Добавь RobloxPlayerBeta.exe в исключения VPN (раздельное туннелирование) — пинг станет ниже.", "Add RobloxPlayerBeta.exe to the VPN's exclusions (split tunneling) to lower the ping."),
+      });
+    } else if (r.vpns.length) {
+      found.push({ level: "ok", title: L("VPN включён, но Roblox идёт напрямую", "A VPN is on, but Roblox goes direct") });
+    }
+    if (r.vpns.length > 1) {
+      found.push({
+        level: "warn",
+        title: L(`Включено несколько VPN: ${r.vpns.join(", ")}`, `Several VPNs are on: ${r.vpns.join(", ")}`),
+        tip: L("Лишние лучше выключить — они мешают друг другу.", "Turn off the ones you don't need — they get in each other's way."),
+      });
+    }
+    if (r.proxy) {
+      found.push({
+        level: "warn",
+        title: L("Включён системный прокси", "A system proxy is on"),
+        tip: L(`${r.proxy} — через него идут загрузки Roblox. Если он не нужен, выключи.`, `${r.proxy} — Roblox downloads go through it. Turn it off if you don't need it.`),
+        action: { label: L("Настройки прокси", "Proxy settings"), run: () => void api.netOpenSettings("proxy").catch(fail) },
+      });
+    }
+    const dpi = r.tools.filter((t) => DPI_TOOLS.includes(t));
+    const other = r.tools.filter((t) => !DPI_TOOLS.includes(t));
+    if (dpi.length) {
+      found.push({
+        level: "info",
+        title: L(`Запущен ${dpi.join(", ")}`, `${dpi.join(", ")} is running`),
+        tip: L("Включай его только для нужных сайтов, а не на весь трафик.", "Use it only for the sites that need it, not for all traffic."),
+      });
+    }
+    if (other.length) {
+      found.push({
+        level: "info",
+        title: L(`Запущено: ${other.join(", ")}`, `Running: ${other.join(", ")}`),
+        tip: L("Если Roblox тормозит, добавь его в исключения этих программ.", "If Roblox lags, add it to these programs' exclusions."),
+      });
+    }
+    if (r.httpMs == null) {
+      found.push({
+        level: "warn",
+        title: L("Roblox не ответил", "Roblox didn't answer"),
+        tip: L("Проверь интернет. Если Roblox открывается только с VPN, доступ режет провайдер.", "Check the internet. If Roblox only opens with a VPN, the provider is blocking it."),
+      });
+    } else {
+      const ms = r.httpMs;
+      found.push({
+        level: ms < 450 ? "ok" : ms < 1100 ? "info" : "warn",
+        title: ms < 450 ? L(`Roblox отвечает быстро · ${ms} мс`, `Roblox answers fast · ${ms} ms`)
+          : ms < 1100 ? L(`Roblox отвечает средне · ${ms} мс`, `Roblox answers so-so · ${ms} ms`)
+          : L(`Roblox отвечает медленно · ${ms} мс`, `Roblox answers slowly · ${ms} ms`),
+      });
+    }
+  }
+  const clean = r && !found.some((f) => f.level === "warn");
+
+  return (
+    <section className="tile">
+      <div className="setting">
+        <span className="strong">
+          {!r ? L("Проверяю сеть…", "Checking the network…") : clean ? L("Всё чисто", "All clear") : L("Есть что поправить", "Something to fix")}
+        </span>
+        <button className="btn btn--ghost" disabled={busy} onClick={() => void run()}>
+          <Icon name="refresh" size={16} /> {L("Проверить", "Check")}
+        </button>
+      </div>
+      {busy && !r && <div className="loading"><span /><span /><span /></div>}
+      {found.map((f, i) => (
+        <div className="setting netrow pop" key={f.title} style={{ ["--i" as string]: i }}>
+          <span className={`netrow__dot netrow__dot--${f.level}`} />
+          <div className="setting__text grow">
+            <span className="strong">{f.title}</span>
+            {f.tip && <span className="muted small">{f.tip}</span>}
+          </div>
+          {f.action && <button className="btn btn--ghost" onClick={f.action.run}>{f.action.label}</button>}
+        </div>
+      ))}
     </section>
   );
 }

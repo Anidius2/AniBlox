@@ -13,10 +13,19 @@ export const STUDIO_PAGES: StudioPage[] = ["projects", "plugins", "safety", "too
 export const PAGE_ORDER: Page[] = [...PLAY_PAGES, ...STUDIO_PAGES, "settings"];
 export type Mode = "play" | "studio";
 
+export interface AvatarOpen {
+  /** pick an outfit for this game */
+  forGame?: { placeId: number; name: string };
+  /** dress like this user */
+  likeUser?: { id: number; name: string };
+}
+
 interface Toast {
   id: number;
   text: string;
   kind: "ok" | "info" | "error";
+  /** playing its leaving animation */
+  leaving?: boolean;
 }
 
 interface ConfirmReq {
@@ -69,6 +78,14 @@ interface Store {
   /** Studio is being installed: the install window is open */
   studioInstall: boolean;
   setStudioInstall: (on: boolean) => void;
+  /** avatar editor: null = closed */
+  avatar: AvatarOpen | null;
+  openAvatar: (o?: AvatarOpen) => void;
+  closeAvatar: () => void;
+  /** friends window: null = closed, 0 = the list, an id = that person's profile */
+  people: number | null;
+  openPeople: (userId?: number) => void;
+  closePeople: () => void;
 }
 
 const Ctx = createContext<Store | null>(null);
@@ -111,6 +128,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [confirmReq, setConfirmReq] = useState<ConfirmReq | null>(null);
   const [studioInstall, setStudioInstall] = useState(false);
+  const [people, setPeople] = useState<number | null>(null);
+  const [avatar, setAvatar] = useState<AvatarOpen | null>(null);
+  const openAvatar = useCallback((o?: AvatarOpen) => { setPeople(null); setAvatar(o ?? {}); }, []);
+  const closeAvatar = useCallback(() => setAvatar(null), []);
+  const openPeople = useCallback((userId?: number) => setPeople(userId ?? 0), []);
+  const closePeople = useCallback(() => setPeople(null), []);
   const nextId = useRef(1);
 
   const lang = resolveLang(settings?.lang ?? "auto");
@@ -119,8 +142,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const toast = useCallback((text: string, kind: Toast["kind"] = "info") => {
     const id = nextId.current++;
-    setToasts((x) => [...x, { id, text, kind }]);
-    setTimeout(() => setToasts((x) => x.filter((y) => y.id !== id)), kind === "error" ? 7000 : 3500);
+    let dup = false;
+    // the same message already on screen isn't stacked again
+    setToasts((x) => {
+      dup = x.some((y) => y.text === text && !y.leaving);
+      return dup ? x : [...x, { id, text, kind }];
+    });
+    setTimeout(() => {
+      setToasts((x) => x.map((y) => (y.id === id ? { ...y, leaving: true } : y)));
+      setTimeout(() => setToasts((x) => x.filter((y) => y.id !== id)), 320);
+    }, kind === "error" ? 7000 : 3500);
     if (kind === "error") sfx.error();
     else if (kind === "ok") sfx.ok();
   }, []);
@@ -172,6 +203,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (!settings) return;
     applyTheme(settings.theme, settings.customTheme, settings.mode === "studio");
     document.documentElement.dataset.motion = settings.animations ? "on" : "off";
+    document.documentElement.classList.toggle("no-glass", !settings.glass);
     setSoundsEnabled(settings.sounds);
     document.documentElement.lang = lang;
     void api.trayLang(lang).catch(() => {});
@@ -243,7 +275,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const value: Store = {
     settings, lang, t, L, update, status, refreshStatus, launch, page, prevPage, go, openGame, showGame, account, setAccount,
     menu, openMenu, closeMenu, isFavorite, toggleFavorite, appUpdate, heroImage, splashImage, refreshImages,
-    toasts, toast, fail, confirm, confirmReq, closeConfirm, mode, switchMode, studioInstall, setStudioInstall,
+    toasts, toast, fail, confirm, confirmReq, closeConfirm, mode, switchMode, studioInstall, setStudioInstall, people, openPeople, closePeople, avatar, openAvatar, closeAvatar,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
@@ -262,5 +294,5 @@ export function phaseText(t: Store["t"], l: LaunchState): string {
 }
 
 export function isBusy(l: LaunchState): boolean {
-  return ["check", "download", "extract", "flags", "mods", "start"].includes(l.phase);
+  return ["check", "download", "extract", "flags", "mods", "avatar", "start"].includes(l.phase);
 }

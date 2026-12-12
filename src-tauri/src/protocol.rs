@@ -99,12 +99,39 @@ pub fn is_link(arg: &str) -> bool {
     a.starts_with("roblox:") || a.starts_with("roblox-player:")
 }
 
+/// The stock Roblox takes the links back after each of its updates (or when the Roblox app is
+/// opened), and rewrites its "Roblox Player" shortcuts. While AniBlox runs, it quietly takes
+/// both back, so "Play" on the website and the Roblox shortcut keep going through AniBlox and its mods.
+pub fn guard(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let mut tick = 0u32;
+        loop {
+            let s = app.state::<crate::settings::SettingsStore>().get();
+            if s.handle_links {
+                if !is_registered() {
+                    let _ = register();
+                }
+                // shortcuts: on start, then about every half a minute
+                if tick % 4 == 0 {
+                    let _ = crate::shortcuts::take(&s);
+                }
+            }
+            tick = tick.wrapping_add(1);
+            std::thread::sleep(std::time::Duration::from_secs(8));
+        }
+    });
+}
+
 #[tauri::command]
-pub fn set_link_handler(on: bool) -> Res<bool> {
+pub fn set_link_handler(on: bool, store: tauri::State<'_, crate::settings::SettingsStore>) -> Res<bool> {
     if on {
         register()?;
+        let _ = crate::shortcuts::take(&store.get());
     } else {
         unregister()?;
+        let _ = crate::shortcuts::give_back();
     }
     Ok(is_registered())
 }

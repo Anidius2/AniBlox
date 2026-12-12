@@ -1,0 +1,189 @@
+//! The stock "Roblox Player" shortcuts (desktop, Start menu, pinned to the taskbar) start the
+//! stock Roblox directly, past AniBlox and its mods. AniBlox points them at itself instead
+//! (`AniBlox.exe --roblox`): same name and Roblox icon, but Roblox starts through AniBlox.
+//! The stock installer rewrites them after its updates, so the link guard re-checks them.
+//! Turned off, they're given back to the stock Roblox.
+
+#[cfg(windows)]
+mod imp {
+    use crate::util::Res;
+    use std::path::{Path, PathBuf};
+    use windows::core::{Interface, HSTRING, PCWSTR};
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, STGM_READ};
+    use windows::Win32::UI::Shell::{
+        FOLDERID_Desktop, FOLDERID_Programs, FOLDERID_PublicDesktop, IShellLinkW, SHGetKnownFolderPath, ShellLink, KF_FLAG_DEFAULT,
+    };
+
+    const NAMES: [&str; 2] = ["Roblox Player.lnk", "Roblox.lnk"];
+    /// Marks a shortcut AniBlox rewrote.
+    const MARK: &str = "Roblox (AniBlox)";
+    const STOCK_EXES: [&str; 2] = ["robloxplayerbeta.exe", "robloxplayerlauncher.exe"];
+
+    fn known(id: &windows::core::GUID) -> Option<PathBuf> {
+        unsafe {
+            let p = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()?;
+            let s = p.to_string().ok();
+            CoTaskMemFree(Some(p.0 as *const _));
+            s.map(PathBuf::from)
+        }
+    }
+
+    /// Every place the stock installer puts a Roblox shortcut, and where people pin it.
+    fn candidates() -> Vec<PathBuf> {
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        dirs.extend(known(&FOLDERID_Desktop));
+        dirs.extend(known(&FOLDERID_PublicDesktop));
+        if let Some(p) = known(&FOLDERID_Programs) {
+            dirs.push(p.join("Roblox"));
+            dirs.push(p);
+        }
+        if let Some(a) = std::env::var_os("APPDATA") {
+            let a = PathBuf::from(a);
+            dirs.push(a.join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"));
+            dirs.push(a.join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\StartMenu"));
+        }
+        dirs.iter().flat_map(|d| NAMES.iter().map(move |n| d.join(n))).filter(|p| p.exists()).collect()
+    }
+
+    struct Lnk {
+        link: IShellLinkW,
+        file: IPersistFile,
+    }
+
+    fn open(path: &Path) -> Option<Lnk> {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+            let file: IPersistFile = link.cast().ok()?;
+            file.Load(&HSTRING::from(path.as_os_str()), STGM_READ).ok()?;
+            Some(Lnk { link, file })
+        }
+    }
+
+    fn target(l: &Lnk) -> String {
+        let mut buf = [0u16; 1024];
+        unsafe {
+            let _ = l.link.GetPath(&mut buf, std::ptr::null_mut(), 0);
+        }
+        String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(0)])
+    }
+
+    fn description(l: &Lnk) -> String {
+        let mut buf = [0u16; 260];
+        unsafe {
+            let _ = l.link.GetDescription(&mut buf);
+        }
+        String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(0)])
+    }
+
+    fn is_stock(target: &str) -> bool {
+        let name = Path::new(target).file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+        STOCK_EXES.contains(&name.as_str())
+    }
+
+    fn me() -> Option<String> {
+        std::env::current_exe().ok().map(|p| p.to_string_lossy().into_owned())
+    }
+
+    /// The Roblox icon: AniBlox's own Roblox client (always there while AniBlox works),
+    /// else the stock one, else AniBlox's.
+    fn icon(s: &crate::settings::Settings) -> Option<String> {
+        if let Some(dir) = crate::deploy::installed_dir(s) {
+            let exe = dir.join(crate::deploy::EXE);
+            if exe.exists() {
+                return Some(exe.to_string_lossy().into_owned());
+            }
+        }
+        stock_exe().or_else(me)
+    }
+
+    /// The stock Roblox, from its uninstall entry.
+    fn stock_exe() -> Option<String> {
+        use winreg::enums::HKEY_CURRENT_USER;
+        let key = winreg::RegKey::predef(HKEY_CURRENT_USER).open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\roblox-player").ok()?;
+        let dir: String = key.get_value("InstallLocation").ok()?;
+        let exe = Path::new(&dir).join("RobloxPlayerBeta.exe");
+        exe.exists().then(|| exe.to_string_lossy().into_owned())
+    }
+
+    fn write(l: &Lnk, path: &Path, program: &str, args: &str, icon: &str, desc: &str) -> bool {
+        unsafe {
+            let dir = Path::new(program).parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+            l.link.SetPath(&HSTRING::from(program)).is_ok()
+                && l.link.SetArguments(&HSTRING::from(args)).is_ok()
+                && l.link.SetWorkingDirectory(&HSTRING::from(dir)).is_ok()
+                && l.link.SetIconLocation(&HSTRING::from(icon), 0).is_ok()
+                && l.link.SetDescription(&HSTRING::from(desc)).is_ok()
+                && l.file.Save(PCWSTR(HSTRING::from(path.as_os_str()).as_ptr()), true).is_ok()
+        }
+    }
+
+    /// Points stock Roblox shortcuts at AniBlox; refreshes ours if the icon moved.
+    /// Shortcuts that can't be written (the public desktop without admin rights) are skipped.
+    pub fn take(s: &crate::settings::Settings) -> Res<usize> {
+        let Some(me) = me() else { return Ok(0) };
+        let Some(icon) = icon(s) else { return Ok(0) };
+        let mut n = 0;
+        for path in candidates() {
+            let Some(l) = open(&path) else { continue };
+            let t = target(&l);
+            let ours = t.eq_ignore_ascii_case(&me);
+            if !(is_stock(&t) || ours) {
+                continue; // someone else's shortcut named Roblox: leave it
+            }
+            if ours && description(&l) == MARK && current_icon(&l).eq_ignore_ascii_case(&icon) {
+                continue;
+            }
+            if write(&l, &path, &me, "--roblox", &icon, MARK) {
+                n += 1;
+            }
+        }
+        Ok(n)
+    }
+
+    fn current_icon(l: &Lnk) -> String {
+        let mut buf = [0u16; 1024];
+        let mut idx = 0i32;
+        unsafe {
+            let _ = l.link.GetIconLocation(&mut buf, &mut idx);
+        }
+        String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(0)])
+    }
+
+    /// Gives our shortcuts back to the stock Roblox (removes them if it's gone).
+    pub fn give_back() -> Res<usize> {
+        let Some(me) = me() else { return Ok(0) };
+        let stock = stock_exe();
+        let mut n = 0;
+        for path in candidates() {
+            let Some(l) = open(&path) else { continue };
+            if !target(&l).eq_ignore_ascii_case(&me) {
+                continue;
+            }
+            let done = match &stock {
+                Some(s) => write(&l, &path, s, "", s, "Roblox"),
+                None => {
+                    drop(l);
+                    std::fs::remove_file(&path).is_ok()
+                }
+            };
+            if done {
+                n += 1;
+            }
+        }
+        Ok(n)
+    }
+}
+
+#[cfg(not(windows))]
+mod imp {
+    use crate::util::Res;
+    pub fn take(_s: &crate::settings::Settings) -> Res<usize> {
+        Ok(0)
+    }
+    pub fn give_back() -> Res<usize> {
+        Ok(0)
+    }
+}
+
+pub use imp::{give_back, take};

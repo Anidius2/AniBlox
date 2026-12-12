@@ -73,7 +73,9 @@ pub fn start(app: &AppHandle) {
         let mut first = true;
         std::thread::sleep(Duration::from_secs(8));
         loop {
-            let on = app.state::<SettingsStore>().get().notify.friends;
+            let popups = app.state::<SettingsStore>().get().notify.friends;
+            // the check also runs for Discord, even with pop-ups off
+            let on = popups || crate::hooks::wants_friends();
             let me = crate::auth::accounts().active.map(|a| a.id);
             if !on || me.is_none() {
                 seen.clear();
@@ -100,12 +102,15 @@ pub fn start(app: &AppHandle) {
                         let own = mine.contains(&f.id);
                         if !first && moved && !with_me && game > 0 && !(own && crate::launch::plays_here(f.id)) {
                             let joinable = !f.job_id.is_empty() && f.place_id > 0;
+                            if !own {
+                                crate::hooks::friend_playing(&f);
+                            }
                             fresh.push(Note { friend: Some(f), text: None, joinable, own, update: None });
                         }
                     }
                     seen = now;
                     first = false;
-                    if !fresh.is_empty() {
+                    if popups && !fresh.is_empty() {
                         let hub = app.state::<NotifyHub>();
                         for n in fresh {
                             hub.push(n);

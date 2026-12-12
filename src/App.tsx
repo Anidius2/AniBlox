@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useLayoutEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { api, studio, type Accounts, type StudioInstallProgress, type StudioStatus } from "./api";
@@ -14,6 +14,9 @@ import { Mods } from "./pages/Mods";
 import { Activity } from "./pages/Activity";
 import { Projects } from "./pages/StudioProjects";
 import { Plugins, Safety, StudioActivity, Tools } from "./pages/StudioMore";
+import { People } from "./pages/People";
+import { AvatarEditor } from "./pages/Avatar";
+import { useOutsideClose, usePresence } from "./presence";
 
 const tabs: Array<{ page: Page; icon: string; key: Key }> = [
   { page: "home", icon: "home", key: "nav.home" },
@@ -60,15 +63,15 @@ function Tabs() {
 }
 
 function AccountChip() {
-  const { account, L, fail, confirm } = useStore();
+  const { account, L, fail, confirm, openPeople, openAvatar } = useStore();
   const [menu, setMenu] = useState(false);
   const [all, setAll] = useState<Accounts | null>(null);
+  const box = useRef<HTMLDivElement | null>(null);
+  const pop = usePresence(menu, 160);
+  const close = useCallback(() => setMenu(false), []);
+  useOutsideClose(menu, box, close);
   useEffect(() => {
-    if (!menu) return;
-    void api.accounts().then(setAll).catch(() => {});
-    const close = () => setMenu(false);
-    window.addEventListener("click", close);
-    return () => window.removeEventListener("click", close);
+    if (menu) void api.accounts().then(setAll).catch(() => {});
   }, [menu]);
   if (!account) {
     return (
@@ -79,13 +82,13 @@ function AccountChip() {
   }
   const others = all?.list.filter((a) => a.id !== account.id) ?? [];
   return (
-    <div className="acct">
-      <button className="acct__btn" onClick={(e) => { e.stopPropagation(); setMenu((m) => !m); }} title={`@${account.name}`}>
+    <div className="acct" ref={box}>
+      <button key={account.id} className="acct__btn acct__btn--in" onClick={() => setMenu((m) => !m)} title={`@${account.name}`}>
         {account.avatar ? <img src={account.avatar} alt="" /> : <span className="acct__ph" />}
         <span className="acct__name ellipsis">{account.displayName || account.name}</span>
       </button>
-      {menu && (
-        <div className="menu menu--acct" onClick={(e) => e.stopPropagation()}>
+      {pop.shown && (
+        <div className={`menu menu--acct ${pop.leaving ? "is-leaving" : ""}`}>
           <div className="menu__head">
             {account.avatar ? <img src={account.avatar} alt="" /> : <span className="acct__ph" />}
             <div className="grow">
@@ -94,8 +97,18 @@ function AccountChip() {
             </div>
             <Icon name="check" size={16} />
           </div>
+          <button className="menu__item" onClick={() => { setMenu(false); openPeople(account.id); }}>
+            <Icon name="user" size={16} /> {L("Мой профиль", "My profile")}
+          </button>
+          <button className="menu__item" onClick={() => { setMenu(false); openPeople(); }}>
+            <Icon name="users" size={16} /> {L("Друзья", "Friends")}
+          </button>
+          <button className="menu__item" onClick={() => { setMenu(false); openAvatar(); }}>
+            <Icon name="smile" size={16} /> {L("Аватар", "Avatar")}
+          </button>
+          <div className="menu__sep" />
           {others.map((a) => (
-            <button key={a.id} className="menu__item menu__acc" onClick={() => void api.switchAccount(a.id).then(() => setMenu(false)).catch(fail)}>
+            <button key={a.id} className="menu__item menu__acc" onClick={() => { setMenu(false); void api.switchAccount(a.id).catch(fail); }}>
               {a.avatar ? <img src={a.avatar} alt="" /> : <span className="acct__ph" />}
               <span className="grow ellipsis">{a.displayName || a.name}</span>
             </button>
@@ -116,28 +129,19 @@ function AccountChip() {
   );
 }
 
-/** Right-click menu, drawn where the click was. */
+/** Right-click menu, drawn where the click was. Closes on any press elsewhere (a drag too). */
 function ContextMenu() {
   const { menu, closeMenu } = useStore();
-  useEffect(() => {
-    if (!menu) return;
-    const close = () => closeMenu();
-    window.addEventListener("click", close);
-    window.addEventListener("blur", close);
-    window.addEventListener("keydown", close);
-    return () => {
-      window.removeEventListener("click", close);
-      window.removeEventListener("blur", close);
-      window.removeEventListener("keydown", close);
-    };
-  }, [menu, closeMenu]);
-  if (!menu) return null;
-  const x = Math.min(menu.x, window.innerWidth - 240);
-  const y = Math.min(menu.y, window.innerHeight - menu.items.length * 40 - 20);
+  const { shown, leaving } = usePresence(menu, 150);
+  const ref = useRef<HTMLDivElement | null>(null);
+  useOutsideClose(!!menu, ref, closeMenu);
+  if (!shown) return null;
+  const x = Math.min(shown.x, window.innerWidth - 240);
+  const y = Math.min(shown.y, window.innerHeight - shown.items.length * 40 - 20);
   return (
-    <div className="menu ctx" style={{ left: x, top: y }} onContextMenu={(e) => e.preventDefault()}>
-      {menu.items.map((it) => (
-        <button key={it.label} className={`menu__item ${it.danger ? "menu__item--danger" : ""}`} onClick={() => { closeMenu(); it.onClick(); }}>
+    <div ref={ref} key={`${shown.x},${shown.y}`} className={`menu ctx ${leaving ? "is-leaving" : ""}`} style={{ left: x, top: y }} onContextMenu={(e) => e.preventDefault()}>
+      {shown.items.map((it, i) => (
+        <button key={it.label} className={`menu__item ${it.danger ? "menu__item--danger" : ""}`} style={{ ["--i" as string]: i }} onClick={() => { closeMenu(); it.onClick(); }}>
           {it.icon && <Icon name={it.icon} size={16} />} {it.label}
         </button>
       ))}
@@ -271,19 +275,20 @@ function Toasts() {
   return (
     <div className="toasts" aria-live="polite">
       {toasts.map((x) => (
-        <div key={x.id} className={`toast toast--${x.kind}`}>{x.text}</div>
+        <div key={x.id} className={`toast toast--${x.kind} ${x.leaving ? "is-leaving" : ""}`}>{x.text}</div>
       ))}
     </div>
   );
 }
 
 function Confirm() {
-  const { confirmReq, closeConfirm, t } = useStore();
-  if (!confirmReq) return null;
+  const { confirmReq, closeConfirm, t, people } = useStore();
+  const { shown, leaving } = usePresence(confirmReq, 200);
+  if (!shown) return null;
   return (
-    <div className="modal" role="dialog" aria-modal="true" onClick={() => closeConfirm(false)}>
+    <div className={`modal modal--confirm ${leaving ? "is-leaving" : ""} ${people != null ? "over-people" : ""}`} role="dialog" aria-modal="true" onClick={() => !leaving && closeConfirm(false)}>
       <div className="modal__box" onClick={(e) => e.stopPropagation()}>
-        <p>{confirmReq.text}</p>
+        <p>{shown.text}</p>
         <div className="modal__btns">
           <button className="btn btn--ghost" onClick={() => closeConfirm(false)}>{t("confirm.cancel")}</button>
           <button className="btn" autoFocus onClick={() => closeConfirm(true)}>{t("confirm.ok")}</button>
@@ -298,6 +303,7 @@ function StudioInstall() {
   const { studioInstall, setStudioInstall, L, update, fail, toast } = useStore();
   const [p, setP] = useState<StudioInstallProgress>({ phase: "download", done: 0, total: 0, error: null });
   const started = useRef(false);
+  const leavingInstall = usePresence(studioInstall, 220);
   useEffect(() => {
     if (!studioInstall) { started.current = false; return; }
     if (started.current) return;
@@ -313,14 +319,14 @@ function StudioInstall() {
       .catch((e) => { setP((x) => ({ ...x, phase: "error", error: String(e) })); fail(e); });
     return () => { void off.then((f) => f()); };
   }, [studioInstall, setStudioInstall, update, fail, toast, L]);
-  if (!studioInstall) return null;
+  if (!studioInstall && !leavingInstall.shown) return null;
   const pct = p.total > 0 ? Math.min(100, Math.round((p.done / p.total) * 100)) : null;
   const text = p.phase === "download" ? L("Скачиваю установщик Studio", "Downloading the Studio installer")
     : p.phase === "install" ? L("Устанавливается в окне Roblox — дождись конца", "Installing in Roblox's window — wait for it to finish")
     : p.phase === "error" ? (p.error ?? L("Не получилось", "Something went wrong"))
     : L("Готово", "Done");
   return (
-    <div className="modal" role="dialog" aria-modal="true">
+    <div className={`modal ${leavingInstall.leaving ? "is-leaving" : ""}`} role="dialog" aria-modal="true">
       <div className="modal__box sinst">
         <div className={`sinst__mark ${p.phase === "error" ? "" : "sinst__mark--busy"}`}><Brandmark big /></div>
         <h2>Roblox Studio</h2>
@@ -409,6 +415,8 @@ export function App() {
       </main>
       <StatusBar />
       <StudioInstall />
+      <People />
+      <AvatarEditor />
       <Confirm />
       <ContextMenu />
       <Toasts />

@@ -144,6 +144,12 @@ async fn run(app: &AppHandle, link: Option<String>) -> Res<()> {
         let _ = crate::multi::hold();
     }
 
+    // an outfit bound to this game goes on before it starts
+    if let Some(place) = place.filter(|p| crate::avatar::has_outfit_for(*p)) {
+        report("avatar", None);
+        crate::avatar::dress_for(place).await;
+    }
+
     report("start", None);
     let link = as_account(link).await;
     let exe = dir.join(deploy::EXE);

@@ -25,6 +25,8 @@ pub struct Settings {
     /// several Roblox windows at once (off by default, warned about)
     pub multi_instance: bool,
     pub animations: bool,
+    /// frosted glass on menus and windows
+    pub glass: bool,
     /// interface sounds
     pub sounds: bool,
     pub mods: ModSettings,
@@ -49,6 +51,10 @@ pub struct Settings {
     pub hotkeys: std::collections::BTreeMap<String, String>,
     /// "play" (the usual launcher) or "studio" (Roblox Studio mode)
     pub mode: String,
+    /// friends whose servers "Random server" / "Play" may put you on; others' servers are skipped
+    pub join_friends: Vec<u64>,
+    /// game dropped onto the "Let's go" panel: its big Play starts this game
+    pub hero_game: Option<FavGame>,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, Value>,
 }
@@ -64,6 +70,7 @@ impl Default for Settings {
             handle_links: true,
             multi_instance: false,
             animations: true,
+            glass: true,
             sounds: true,
             mods: ModSettings::default(),
             discord: DiscordSettings::default(),
@@ -78,6 +85,8 @@ impl Default for Settings {
             notify: NotifySettings::default(),
             hotkeys: crate::hotkeys::defaults(),
             mode: "play".into(),
+            join_friends: Vec::new(),
+            hero_game: None,
             extra: Default::default(),
         }
     }
@@ -109,6 +118,8 @@ pub struct FavGame {
     pub place_id: u64,
     pub name: String,
     pub icon: String,
+    /// wide cover, only for the game on the "Let's go" panel
+    pub thumb: String,
 }
 
 /// The player's own colours on top of a built-in theme.

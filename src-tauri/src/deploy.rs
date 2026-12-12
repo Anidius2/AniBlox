@@ -91,12 +91,20 @@ pub struct ClientVersion {
     pub client_version_upload: String,
 }
 
+/// One shared client for the whole app: connections and TLS sessions are reused,
+/// so a burst of API calls doesn't pay a fresh handshake each time. Cloning is cheap.
 pub fn http() -> reqwest::Client {
-    reqwest::Client::builder()
-        .user_agent(concat!("AniBlox/", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(Duration::from_secs(10))
-        .build()
-        .unwrap_or_default()
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .user_agent(concat!("AniBlox/", env!("CARGO_PKG_VERSION")))
+                .connect_timeout(Duration::from_secs(10))
+                .pool_idle_timeout(Duration::from_secs(60))
+                .build()
+                .unwrap_or_default()
+        })
+        .clone()
 }
 
 pub async fn latest(client: &reqwest::Client, channel: &str) -> Res<ClientVersion> {

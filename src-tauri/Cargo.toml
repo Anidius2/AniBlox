@@ -1,6 +1,6 @@
 [package]
 name = "aniblox"
-version = "0.1.1"
+version = "0.1.2"
 description = "AniBlox — Roblox launcher by Anidius"
 authors = ["Anidius"]
 edition = "2021"
@@ -28,6 +28,7 @@ hex = "0.4"
 regex = "1"
 base64 = "0.22"
 discord-rich-presence = "1"
+aes-gcm = "0.10"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
@@ -50,6 +51,9 @@ windows = { version = "0.61", features = [
   "Win32_System_Variant",
   "Win32_Graphics_Dwm",
   "Win32_Globalization",
+  "Win32_NetworkManagement_Ndis",
+  "Win32_Networking_WinSock",
+  "Win32_Storage_FileSystem",
 ] }
 
 [profile.release]

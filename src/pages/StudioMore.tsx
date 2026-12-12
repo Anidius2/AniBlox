@@ -7,6 +7,7 @@ import {
   bytes, studio, type BackupItem, type LocalFile, type PluginsView, type RojoState, type StudioEntry, type StudioPrefs, type StudioStatus, type Uploaded,
 } from "../api";
 import { Icon } from "../components/Icon";
+import { GuideWindow } from "../components/GuideWindow";
 import { useStore } from "../store";
 import { ago, span } from "./StudioProjects";
 
@@ -306,6 +307,7 @@ export function Tools() {
   const [busy, setBusy] = useState<string[]>([]);
   const [done, setDone] = useState<Uploaded[]>([]);
   const [rojo, setRojo] = useState<RojoState | null>(null);
+  const [keyGuide, setKeyGuide] = useState(false);
 
   useEffect(() => {
     void studio.prefs().then(setPrefs).catch(() => {});
@@ -341,6 +343,14 @@ export function Tools() {
   return (
     <div className={`page ${over ? "page--drop" : ""}`}>
       <div className="headline"><h1>{L("Инструменты", "Tools")}</h1></div>
+      <GuideWindow open={keyGuide && !!prefs && !prefs.hasKey} onClose={() => setKeyGuide(false)} title={L("Ключ для загрузки ассетов", "Asset upload key")} icon="upload">
+        <KeyGuide />
+        <form className="row" onSubmit={(e) => { e.preventDefault(); void studio.setKey(key).then((p) => { setPrefs(p); setKey(""); setKeyGuide(false); }).catch(fail); }}>
+          <input className="input grow" type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={L("Вставь сюда скопированный ключ", "Paste the copied key here")} spellCheck={false} autoComplete="off" autoFocus />
+          <button className="btn" type="submit" disabled={!key.trim()}>{L("Сохранить", "Save")}</button>
+        </form>
+        <span className="muted small"><Icon name="shield" size={12} /> {L("Ключ хранится зашифрованным на этом компьютере и отправляется только в Roblox.", "The key is stored encrypted on this PC and is only sent to Roblox.")}</span>
+      </GuideWindow>
 
       <section className="tile">
         <div className="tile__head">
@@ -349,12 +359,8 @@ export function Tools() {
         </div>
         {prefs && !prefs.hasKey ? (
           <div className="keybox">
-            <KeyGuide />
-            <form className="row" onSubmit={(e) => { e.preventDefault(); void studio.setKey(key).then((p) => { setPrefs(p); setKey(""); }).catch(fail); }}>
-              <input className="input grow" type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={L("Вставь сюда скопированный ключ", "Paste the copied key here")} spellCheck={false} autoComplete="off" />
-              <button className="btn" type="submit" disabled={!key.trim()}>{L("Сохранить", "Save")}</button>
-            </form>
-            <span className="muted small"><Icon name="shield" size={12} /> {L("Ключ хранится зашифрованным на этом компьютере и отправляется только в Roblox.", "The key is stored encrypted on this PC and is only sent to Roblox.")}</span>
+            <p className="muted small">{L("Для загрузки нужен ключ Open Cloud из Creator Hub.", "Uploading needs an Open Cloud key from Creator Hub.")}</p>
+            <button className="btn hk__start" onClick={() => setKeyGuide(true)}><Icon name="plus" size={15} /> {L("Добавить ключ", "Add a key")}</button>
           </div>
         ) : prefs ? (
           <>

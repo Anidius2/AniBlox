@@ -6,7 +6,7 @@ use crate::activity::{self, ActivityHub};
 use crate::launch;
 use crate::util::{Ctx, Res};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager};
@@ -209,16 +209,25 @@ fn on_menu(app: &AppHandle, id: &str) {
             let app = app.clone();
             let id = id.to_string();
             tauri::async_runtime::spawn(async move {
+                let allowed = app.state::<crate::settings::SettingsStore>().get().join_friends;
                 let link = match id.as_str() {
                     "rejoin" => t.job.as_deref().map(|j| launch::deep_link(t.place, Some(j), None)),
-                    "hop" => match pick_server(t.place, t.job.as_deref()).await {
-                        Ok(job) => Some(launch::deep_link(t.place, Some(&job), None)),
-                        Err(e) => {
-                            tooltip(&app, &e);
-                            None
+                    // "another server" and "play": a random server, not a friend's unless allowed
+                    _ => {
+                        let exclude = if id == "hop" { t.job.as_deref() } else { None };
+                        match crate::servers::pick(t.place, exclude, &allowed).await {
+                            Ok(Some(job)) => Some(launch::deep_link(t.place, Some(&job), None)),
+                            Ok(None) if id == "play" => Some(launch::deep_link(t.place, None, None)),
+                            Ok(None) => {
+                                tooltip(&app, if RU.load(Ordering::Relaxed) { "Свободных серверов не нашлось" } else { "No free servers found" });
+                                None
+                            }
+                            Err(e) => {
+                                tooltip(&app, &e);
+                                None
+                            }
                         }
-                    },
-                    _ => Some(launch::deep_link(t.place, None, None)),
+                    }
                 };
                 let Some(link) = link else { return };
                 // Roblox closes the old window by itself when a new game starts. With several
@@ -232,19 +241,6 @@ fn on_menu(app: &AppHandle, id: &str) {
         }
         _ => {}
     }
-}
-
-/// A random public server with free places, other than `exclude`; lively ones first.
-async fn pick_server(place: u64, exclude: Option<&str>) -> Res<String> {
-    let page = crate::servers::list_servers(place, "Desc".into(), None).await?;
-    let open: Vec<_> = page.servers.into_iter().filter(|s| Some(s.id.as_str()) != exclude && s.playing < s.max_players).collect();
-    let lively: Vec<_> = open.iter().filter(|s| s.playing > 0 && s.playing + 2 <= s.max_players).collect();
-    let pool: Vec<_> = if lively.is_empty() { open.iter().collect() } else { lively };
-    if pool.is_empty() {
-        return Err(if RU.load(Ordering::Relaxed) { "Свободных серверов не нашлось" } else { "No free servers found" }.into());
-    }
-    let n = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.subsec_nanos() as usize).unwrap_or(0);
-    Ok(pool[n % pool.len()].id.clone())
 }
 
 /// Shows a short message in the tray tooltip for a few seconds.

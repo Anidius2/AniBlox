@@ -4,13 +4,14 @@ import { api, bytes, type CacheInfo } from "../api";
 import { Icon } from "../components/Icon";
 import { isBusy, phaseText, useStore } from "../store";
 import { themes } from "../themes";
-import { Hotkeys, Notifications, Pictures, RobloxGraphics, ThemeEditor, Toggle, Updates } from "./SettingsParts";
+import { DiscordHooks } from "./DiscordHooks";
+import { Hotkeys, NetCheck, Notifications, Pictures, RobloxGraphics, ThemeEditor, Toggle, Updates } from "./SettingsParts";
 
 export function SettingsPage() {
   const { t, L, settings, update, status, refreshStatus, fail, toast, confirm, lang, launch } = useStore();
   const [cache, setCache] = useState<CacheInfo | null>(null);
   const [moving, setMoving] = useState(false);
-  const [tab, setTab] = useState<"look" | "graphics" | "roblox" | "notify" | "keys" | "cache" | "updates" | "about">("look");
+  const [tab, setTab] = useState<"look" | "graphics" | "roblox" | "notify" | "discord" | "keys" | "cache" | "net" | "updates" | "about">("look");
 
   const loadCache = () => void api.cacheInfo().then(setCache).catch(() => {});
   useEffect(loadCache, []);
@@ -101,7 +102,7 @@ export function SettingsPage() {
     <div className="page">
       <div className="headline"><h1>{t("set.title")}</h1></div>
       <nav className="subtabs">
-        {([["look", t("set.look")], ["graphics", L("Графика Roblox", "Roblox graphics")], ["roblox", t("set.roblox")], ["notify", L("Уведомления", "Notifications")], ["keys", L("Клавиши", "Hotkeys")], ["cache", t("set.cache")], ["updates", L("Обновления", "Updates")], ["about", t("set.about")]] as const).map(([id, label]) => (
+        {([["look", t("set.look")], ["graphics", L("Графика Roblox", "Roblox graphics")], ["roblox", t("set.roblox")], ["notify", L("Уведомления", "Notifications")], ["discord", "Discord"], ["keys", L("Клавиши", "Hotkeys")], ["cache", t("set.cache")], ["net", L("Сеть", "Network")], ["updates", L("Обновления", "Updates")], ["about", t("set.about")]] as const).map(([id, label]) => (
           <button key={id} className={`subtab ${tab === id ? "subtab--on" : ""}`} onClick={() => setTab(id)}>{label}</button>
         ))}
       </nav>
@@ -120,6 +121,14 @@ export function SettingsPage() {
               </button>
             ))}
           </div>
+        </div>
+
+        <div className="setting">
+          <div className="setting__text">
+            <span className="strong">{L("Стеклянные меню и окна", "Glass menus and windows")}</span>
+            <span className="muted small">{L("Размытый полупрозрачный фон", "Blurred see-through background")}</span>
+          </div>
+          <Toggle on={settings.glass} label="glass" onChange={(v) => void update({ glass: v })} />
         </div>
 
         <ThemeEditor />
@@ -172,11 +181,14 @@ export function SettingsPage() {
       </section>}
 
       {tab === "notify" && <Notifications />}
+      {tab === "discord" && <DiscordHooks />}
       {tab === "keys" && <Hotkeys />}
 
       {tab === "graphics" && <RobloxGraphics />}
 
       {tab === "updates" && <Updates />}
+
+      {tab === "net" && <NetCheck />}
 
       {tab === "roblox" && <section className="tile">
         <div className="setting">

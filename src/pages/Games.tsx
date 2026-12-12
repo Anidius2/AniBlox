@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, gameUrl, hopServer, serverLink, type FavGame, type FriendInGame, type GameInfo, type HistoryEntry, type SearchHit, type Server, type ServerPlace } from "../api";
+import { api, gameUrl, hopServer, playRandom, serverLink, type FavGame, type FriendInGame, type GameInfo, type HistoryEntry, type SearchHit, type Server, type ServerPlace } from "../api";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { watchInDiscord, unwatchInDiscord, useWatched, isWatchedGame } from "./DiscordHooks";
 import { Icon } from "../components/Icon";
 import { useStore, type MenuItem } from "../store";
 
@@ -11,36 +12,75 @@ export interface RecentGame {
   creator: string;
   last: number;
   total: number;
+  /** every place of this game seen in history */
+  places?: number[];
 }
 
 /** Play history grouped by game, most recent first; favourites always lead. */
 export function recentGames(h: HistoryEntry[], favs: FavGame[] = []): RecentGame[] {
-  const map = new Map<number, RecentGame>();
+  // one card per game: a game can have several places (lobby, matches), and Roblox moving you
+  // between them, or a launch from outside AniBlox, records a different place of the same game
+  type Group = Omit<RecentGame, "places"> & { places: Map<number, number>; root: number };
+  const groups = new Map<string, Group>();
   for (const e of h) {
-    const g = map.get(e.placeId);
+    const key = e.universeId ? `u${e.universeId}` : `p${e.placeId}`;
+    const g = groups.get(key);
     const dur = Math.max(0, e.end - e.start);
     if (g) {
       g.total += dur;
       g.last = Math.max(g.last, e.end);
       if (!g.icon && e.icon) g.icon = e.icon;
+      if (!g.root && e.rootPlaceId) g.root = e.rootPlaceId;
+      g.places.set(e.placeId, (g.places.get(e.placeId) ?? 0) + 1);
     } else {
-      map.set(e.placeId, { placeId: e.placeId, name: e.name || `Place ${e.placeId}`, icon: e.icon, creator: e.creator, last: e.end, total: dur });
+      groups.set(key, {
+        placeId: e.placeId, name: e.name || `Place ${e.placeId}`, icon: e.icon, creator: e.creator, last: e.end, total: dur,
+        places: new Map([[e.placeId, 1]]), root: e.rootPlaceId || 0,
+      });
     }
   }
-  const list = [...map.values()].sort((a, b) => b.last - a.last);
-  const favIds = favs.map((f) => f.placeId);
-  const pinned = favs.map((f) => map.get(f.placeId) ?? { placeId: f.placeId, name: f.name, icon: f.icon, creator: "", last: 0, total: 0 });
-  return [...pinned, ...list.filter((g) => !favIds.includes(g.placeId))];
+  const list: RecentGame[] = [...groups.values()]
+    .map(({ places, root, ...g }) => {
+      // play the start place; without it (older entries) the place played most often
+      const placeId = root || [...places.entries()].sort((a, b) => b[1] - a[1])[0][0];
+      return { ...g, placeId, places: [...places.keys()] };
+    })
+    .sort((a, b) => b.last - a.last);
+  const ofFav = (f: FavGame) => list.find((g) => g.placeId === f.placeId || g.places?.includes(f.placeId));
+  const pinned = favs.map((f) => ofFav(f) ?? { placeId: f.placeId, name: f.name, icon: f.icon, creator: "", last: 0, total: 0 });
+  const pinnedIds = new Set(pinned.map((g) => g.placeId));
+  return [...pinned, ...list.filter((g) => !pinnedIds.has(g.placeId))];
 }
 
 /** Right-click menu of a game: things used now and then. */
 export function useGameMenu() {
-  const { L, isFavorite, toggleFavorite, toast, fail, showGame, openGame } = useStore();
+  const { L, isFavorite, toggleFavorite, toast, fail, showGame, openGame, account, openAvatar } = useStore();
+  const watched = useWatched();
   return (g: { placeId: number; name: string; icon: string; universeId?: number }): MenuItem[] => [
     ...(openGame === g.placeId ? [] : [{ label: L("Выбрать сервер", "Pick a server"), icon: "servers", onClick: () => showGame(g.placeId) } as MenuItem]),
     isFavorite(g.placeId)
       ? { label: L("Убрать из избранного", "Remove from favourites"), icon: "star", onClick: () => toggleFavorite(g) }
       : { label: L("В избранное", "Add to favourites"), icon: "star", onClick: () => toggleFavorite(g) },
+    isWatchedGame(watched, g)
+      ? {
+          label: L("Не следить в Discord", "Stop watching in Discord"),
+          icon: "discord",
+          onClick: () =>
+            void unwatchInDiscord({ game: g })
+              .then(() => toast(L(`Больше не слежу за «${g.name}»`, `Stopped watching "${g.name}"`), "ok"))
+              .catch(fail),
+        }
+      : {
+          label: L("Следить в Discord", "Watch in Discord"),
+          icon: "discord",
+          onClick: () =>
+            void (async () => {
+              const universeId = g.universeId || (await api.gameInfo(g.placeId)).universeId;
+              await watchInDiscord({ game: { universeId, placeId: g.placeId, name: g.name } });
+              toast(L(`Слежу за «${g.name}» в Discord`, `Watching "${g.name}" in Discord`), "ok");
+            })().catch(fail),
+        },
+    ...(account ? [{ label: L("Образ для этой игры", "Look for this game"), icon: "user", onClick: () => openAvatar({ forGame: { placeId: g.placeId, name: g.name } }) } as MenuItem] : []),
     {
       label: L("Ярлык на рабочий стол", "Desktop shortcut"),
       icon: "desktop",
@@ -77,31 +117,49 @@ export function useFriends() {
 }
 
 export function FriendCard({ f, i = 0 }: { f: FriendInGame; i?: number }) {
-  const { L, fail } = useStore();
+  const { L, fail, settings, update, openMenu, toast, openPeople } = useStore();
   const canJoin = f.placeId > 0 && !!f.jobId;
+  // random picks skip friends' servers; marked friends are the exception
+  const allowed = !!settings?.joinFriends?.includes(f.id);
+  const name = f.displayName || f.name;
+  const toggle = () => {
+    const list = settings?.joinFriends ?? [];
+    void update({ joinFriends: allowed ? list.filter((id) => id !== f.id) : [...list, f.id] }).then(() =>
+      toast(allowed ? L(`Случайный сервер больше не закинет к ${name}`, `Random picks won't put you with ${name}`) : L(`Случайный сервер может закинуть к ${name}`, `Random picks may put you with ${name}`), "ok"),
+    );
+  };
   return (
-    <div className="friend pop" style={{ ["--i" as string]: i }}>
+    <div className={`friend pop hover-sfx ${allowed ? "friend--allowed" : ""}`} style={{ ["--i" as string]: i }} role="button" tabIndex={0}
+      onClick={() => openPeople(f.id)}
+      onContextMenu={(e) => openMenu(e, [{ label: L("Профиль", "Profile"), icon: "user", onClick: () => openPeople(f.id) }, {
+        label: allowed ? L("Не попадать к нему случайно", "Don't land on their server") : L("Можно попадать к нему случайно", "May land on their server"),
+        icon: allowed ? "close" : "users",
+        onClick: toggle,
+      }])}>
       {f.avatar ? <img className="friend__ava" src={f.avatar} alt="" /> : <span className="friend__ava" />}
+      {allowed && <span className="friend__mark" title={L("Случайный сервер может закинуть к нему", "Random picks may put you with them")}><Icon name="users" size={11} /></span>}
       <div className="friend__main">
-        <span className="strong ellipsis">{f.displayName || f.name}</span>
+        <span className="strong ellipsis">{name}</span>
         <span className="muted small ellipsis">{f.game || L("в игре", "in a game")}</span>
       </div>
       <button className="btn" disabled={!canJoin} title={canJoin ? undefined : L("Друг скрыл, где играет", "Your friend hides where they play")}
-        onClick={() => void api.launch(serverLink(f.placeId, f.jobId)).catch(fail)}>
+        onClick={(e) => { e.stopPropagation(); void api.launch(serverLink(f.placeId, f.jobId)).catch(fail); }}>
         {L("К другу", "Join")}
       </button>
     </div>
   );
 }
 
-export function GameCard({ g, i = 0 }: { g: RecentGame; i?: number }) {
+export function GameCard({ g, i = 0, onGrab }: { g: RecentGame; i?: number; onGrab?: (e: React.PointerEvent, g: RecentGame) => void }) {
   const { showGame, openMenu, isFavorite } = useStore();
   const menu = useGameMenu();
   return (
     <div className="gcard pop hover-sfx" style={{ ["--i" as string]: i }} onClick={() => showGame(g.placeId)} role="button" tabIndex={0}
+      onPointerDown={onGrab && ((e) => onGrab(e, g))}
+      onDragStart={(e) => e.preventDefault()}
       onContextMenu={(e) => openMenu(e, menu(g))}>
       {isFavorite(g.placeId) && <span className="gcard__fav"><Icon name="star" size={13} /></span>}
-      <div className="gcard__art">{g.icon ? <img src={g.icon} alt="" /> : <Icon name="games" size={28} />}</div>
+      <div className="gcard__art">{g.icon ? <img src={g.icon} alt="" draggable={false} /> : <Icon name="games" size={28} />}</div>
       <span className="gcard__name ellipsis">{g.name}</span>
       <CardButtons placeId={g.placeId} />
     </div>
@@ -245,7 +303,7 @@ function CardButtons({ placeId }: { placeId: number }) {
         <Icon name="servers" size={17} />
       </button>
       <button className="gcard__play" title={L("Играть", "Play")} aria-label={L("Играть", "Play")}
-        onClick={(e) => { e.stopPropagation(); void api.launch(String(placeId)).catch(fail); }}>
+        onClick={(e) => { e.stopPropagation(); void playRandom(placeId).catch(fail); }}>
         <Icon name="play" size={18} />
       </button>
     </div>
@@ -281,6 +339,9 @@ function rankBy(list: Server[], metrics: Array<(s: Server) => number | null>): S
   return [...list].sort((a, b) => score.get(a.id)! - score.get(b.id)!);
 }
 
+// The VPN hint shows once per run, not on every game.
+let vpnHinted = false;
+
 function GameView({ placeId, friends, onBack }: { placeId: number; friends: FriendInGame[]; onBack: () => void }) {
   const { L, fail, account, toast, openMenu } = useStore();
   const gameMenu = useGameMenu();
@@ -308,6 +369,15 @@ function GameView({ placeId, friends, onBack }: { placeId: number; friends: Frie
     return () => { alive = false; };
   }, [placeId, infoTry]);
 
+  // Roblox's game traffic going through a VPN is the usual reason for a high ping: say so once.
+  useEffect(() => {
+    if (vpnHinted) return;
+    vpnHinted = true;
+    api.netCheck(false).then((r) => {
+      if (r.robloxVia) toast(L(`Roblox идёт через VPN «${r.robloxVia}» — пинг выше. Подробнее: Настройки → Сеть`, `Roblox goes through the VPN "${r.robloxVia}" — higher ping. More: Settings → Network`), "info");
+    }).catch(() => {});
+  }, []);
+
   // Roblox hands servers out sorted by player count only; the rest is sorted here.
   const order = crowd === "few" ? "Asc" : "Desc";
   const load = useCallback(
@@ -329,13 +399,13 @@ function GameView({ placeId, friends, onBack }: { placeId: number; friends: Frie
   );
   useEffect(() => void load(null), [load]);
 
-  // Location + ping lookups go through one queue, two at a time (gentle on Roblox's join API).
+  // Location + ping lookups go through one queue, four at a time (still gentle on Roblox's join API).
   // Rows ask for their server as they scroll into view, so every sort shows locations.
   const queue = useRef<string[]>([]);
   const asked = useRef<Set<string>>(new Set());
   const running = useRef(0);
   const pump = useCallback(() => {
-    while (running.current < 2 && queue.current.length) {
+    while (running.current < 4 && queue.current.length) {
       const id = queue.current.shift()!;
       running.current++;
       api
@@ -365,6 +435,7 @@ function GameView({ placeId, friends, onBack }: { placeId: number; friends: Frie
     queue.current = [];
     asked.current = new Set();
     setPlaces({});
+    if (account) void api.serversWarmup().catch(() => {});
   }, [placeId, account]);
 
   const shown = useMemo(() => {

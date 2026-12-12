@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { api, hopServer, serverLink, type FlagStore, type HistoryEntry } from "../api";
-import { FriendCard, GameCard, recentGames, useFriends, useGameMenu } from "./Games";
+import { api, hopServer, playRandom, serverLink, type FavGame, type FlagStore, type HistoryEntry } from "../api";
+import { FriendCard, GameCard, recentGames, useFriends, useGameMenu, type RecentGame } from "./Games";
 import { sfx } from "../sfx";
 import { Icon } from "../components/Icon";
 import { Brandmark } from "../components/Blocks";
 import { isBusy, phaseText, useStore } from "../store";
 
 export function Home() {
-  const { t, L, status, launch, fail, toast, go, refreshStatus, settings, account, showGame, openMenu, heroImage } = useStore();
+  const { t, L, status, launch, fail, toast, go, refreshStatus, settings, update, account, showGame, openMenu, heroImage } = useStore();
   const gameMenu = useGameMenu();
   const [link, setLink] = useState("");
   const [flags, setFlags] = useState<FlagStore | null>(null);
@@ -58,22 +58,52 @@ export function Home() {
 
   const pad = usePointerGlow(settings?.animations ?? true);
   const recent = recentGames(history, settings?.favorites ?? []).slice(0, 8);
+  const hero = settings?.heroGame ?? null;
+  const setHero = (g: FavGame | null) => void update({ heroGame: g }).catch(fail);
+  const drag = useGameDrag(pad, (g) => {
+    sfx.play();
+    const base = { placeId: g.placeId, name: g.name, icon: g.icon };
+    setHero(base);
+    // the wide cover comes a moment later; without it the panel just shows the icon
+    void api.gameThumbnail(g.placeId).then((thumb) => update({ heroGame: { ...base, thumb } })).catch(() => {});
+  });
+  // the player's own panel picture always wins; otherwise the dropped game's cover fills the panel
+  const cover = !heroImage && hero?.thumb ? hero.thumb : null;
+  const bg = heroImage || cover;
+  const playHero = () => {
+    sfx.play();
+    if (hero) void playRandom(hero.placeId).catch(fail);
+    else void play();
+  };
   const last = history[0];
 
   return (
     <div className="home">
-      <section className={`pad ${heroImage ? "pad--image" : ""}`} ref={pad} style={heroImage ? { backgroundImage: `url(${heroImage})` } : undefined}>
+      <section className={`pad ${bg ? "pad--image" : ""} ${cover ? "pad--cover" : ""} ${drag.state && !drag.state.end ? "pad--target" : ""} ${drag.state?.over ? "pad--drop" : ""}`} ref={pad}
+        style={bg ? { backgroundImage: `url(${bg})` } : undefined}
+        onContextMenu={hero ? (e) => openMenu(e, [{ label: L("Убрать игру с панели", "Remove the game from the panel"), icon: "close", onClick: () => setHero(null) }]) : undefined}>
         <div className="pad__glow" aria-hidden="true" />
         <div className="pad__art" aria-hidden="true">
-          <span className="pad__mark"><Brandmark big /></span>
+          {hero ? (
+            <span className="pad__mark pad__game" key={hero.placeId}>{hero.icon ? <img src={hero.icon} alt="" /> : <Icon name="games" size={60} />}</span>
+          ) : (
+            <span className="pad__mark"><Brandmark big /></span>
+          )}
           <i className="cube cube--b" />
           <i className="cube cube--c" />
         </div>
         <div className="pad__body">
-          <span className="eyebrow">{status?.robloxRunning ? t("home.running") : L("Готов к игре", "Ready to play")}</span>
+          {hero ? (
+            <span className="pad__chip pop" key={hero.placeId}>
+              <span className="ellipsis">{hero.name}</span>
+              <button className="pad__chip-x" aria-label={L("Убрать игру", "Remove the game")} onClick={() => setHero(null)}><Icon name="close" size={12} /></button>
+            </span>
+          ) : (
+            <span className="eyebrow">{status?.robloxRunning ? t("home.running") : L("Готов к игре", "Ready to play")}</span>
+          )}
           <h1 className="pad__title">{L("Погнали", "Let's go")}<span className="accent">.</span></h1>
 
-          <button className={`key ${busy ? "key--busy" : ""}`} disabled={busy} onClick={() => { sfx.play(); void play(); }}>
+          <button className={`key ${busy ? "key--busy" : ""}`} disabled={busy} onClick={playHero}>
             <Icon name="play" size={24} />
             <span>{busy ? t("home.busy") : t("home.play")}</span>
           </button>
@@ -140,7 +170,7 @@ export function Home() {
               </div>
             </div>
             <button className="key key--small cont__play" aria-label={t("home.play")}
-              onClick={(e) => { e.stopPropagation(); sfx.play(); void api.launch(String(last.placeId)).catch(fail); }}>
+              onClick={(e) => { e.stopPropagation(); sfx.play(); void playRandom(last.rootPlaceId || last.placeId).catch(fail); }}>
               <Icon name="play" size={18} />
             </button>
           </section>
@@ -177,11 +207,17 @@ export function Home() {
           </div>
         ) : (
           <div className="strip">
-            {recent.map((g, i) => <GameCard key={g.placeId} g={g} i={i} />)}
+            {recent.map((g, i) => <GameCard key={g.placeId} g={g} i={i} onGrab={drag.grab} />)}
             {Array.from({ length: Math.max(0, 8 - recent.length) }, (_, i) => <div key={`g${i}`} className="ghost pop" style={{ ["--i" as string]: recent.length + i }} />)}
           </div>
         )}
       </section>
+
+      {drag.state && (
+        <div className={`dragghost ${drag.state.over ? "dragghost--over" : ""}`} ref={drag.ghost} aria-hidden="true">
+          {drag.state.g.icon ? <img src={drag.state.g.icon} alt="" draggable={false} /> : <Icon name="games" size={28} />}
+        </div>
+      )}
 
       {!account && (
         <section className="home__row">
@@ -204,6 +240,100 @@ export function Home() {
       )}
     </div>
   );
+}
+
+/**
+ * A recent game can be picked up and dropped onto the "Let's go" panel. Pointer events, not
+ * HTML drag-and-drop: the window's own file drop takes those over in WebView2.
+ * The picked-up icon hangs on the cursor and sways with the mouse's speed (a small spring),
+ * flies back if dropped elsewhere and sinks into the panel when dropped on it.
+ * A press that doesn't move more than a few pixels stays a normal click.
+ */
+function useGameDrag(target: React.RefObject<HTMLElement | null>, onDrop: (g: RecentGame) => void) {
+  type Drag = { g: RecentGame; over: boolean; end: "" | "drop" | "back" };
+  const [state, setState] = useState<Drag | null>(null);
+  const ghost = useRef<HTMLDivElement | null>(null);
+  const grab = (e: React.PointerEvent, g: RecentGame) => {
+    if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
+    const sx = e.clientX;
+    const sy = e.clientY;
+    // where the card's art is, to fly back to
+    const art = (e.currentTarget as HTMLElement).querySelector(".gcard__art")?.getBoundingClientRect();
+    const home = art ? { x: art.left + art.width / 2, y: art.top + art.height / 2 } : { x: sx, y: sy };
+    let moving = false;
+    let over = false;
+    let shown = false;
+    const m = { x: sx, y: sy };
+    // springs: sideways tilt from horizontal speed, forward/back tilt from vertical speed, size
+    const sp = { rot: 0, vrot: 0, tilt: 0, vtilt: 0, scale: 0.6, vscale: 0 };
+    let last = { x: sx, y: sy };
+    let frame = 0;
+    const overPad = (x: number, y: number) => {
+      const r = target.current?.getBoundingClientRect();
+      return !!r && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+    };
+    const tick = () => {
+      const dx = m.x - last.x;
+      const dy = m.y - last.y;
+      last = { x: m.x, y: m.y };
+      const clamp = (v: number, a: number) => Math.max(-a, Math.min(a, v));
+      const step = (v: number, vel: number, to: number, k: number, damp: number) => {
+        vel = (vel + (to - v) * k) * damp;
+        return [v + vel, vel];
+      };
+      [sp.rot, sp.vrot] = step(sp.rot, sp.vrot, clamp(dx * 1.6, 32), 0.16, 0.74);
+      [sp.tilt, sp.vtilt] = step(sp.tilt, sp.vtilt, clamp(-dy * 1.8, 34), 0.16, 0.74);
+      [sp.scale, sp.vscale] = step(sp.scale, sp.vscale, over ? 1.18 : 1, 0.2, 0.68);
+      const el = ghost.current;
+      if (el) el.style.transform = `translate(${m.x}px, ${m.y}px) perspective(420px) rotateX(${sp.tilt.toFixed(2)}deg) rotate(${sp.rot.toFixed(2)}deg) scale(${sp.scale.toFixed(3)})`;
+      frame = requestAnimationFrame(tick);
+    };
+    const move = (ev: PointerEvent) => {
+      m.x = ev.clientX;
+      m.y = ev.clientY;
+      if (!moving) {
+        if (Math.hypot(m.x - sx, m.y - sy) < 6) return;
+        moving = true;
+        document.body.classList.add("dragging");
+        frame = requestAnimationFrame(tick);
+      }
+      const now = overPad(m.x, m.y);
+      if (now !== over || !shown) {
+        over = now;
+        shown = true;
+        setState({ g, over, end: "" });
+      }
+    };
+    const finish = (ev: PointerEvent) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+      document.body.classList.remove("dragging");
+      cancelAnimationFrame(frame);
+      if (!moving) return setState(null);
+      // the click that follows a drag must not open the game
+      const swallow = (c: MouseEvent) => { c.stopPropagation(); c.preventDefault(); };
+      window.addEventListener("click", swallow, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 0);
+      const dropped = ev.type === "pointerup" && overPad(ev.clientX, ev.clientY);
+      const el = ghost.current;
+      if (el) {
+        // last flight: into the panel, or back to its card
+        el.style.transition = "transform .32s cubic-bezier(.3,1.3,.5,1), opacity .32s ease";
+        el.style.transform = dropped
+          ? `translate(${m.x}px, ${m.y}px) rotate(12deg) scale(.2)`
+          : `translate(${home.x}px, ${home.y}px) rotate(0deg) scale(.9)`;
+        el.style.opacity = "0";
+      }
+      setState({ g, over: false, end: dropped ? "drop" : "back" });
+      setTimeout(() => setState(null), 330);
+      if (dropped) onDrop(g);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
+  };
+  return { state, grab, ghost };
 }
 
 /**

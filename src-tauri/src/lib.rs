@@ -12,8 +12,13 @@ mod multi;
 mod notify;
 mod procs;
 mod protocol;
+mod shortcuts;
 mod rsettings;
 mod servers;
+mod people;
+mod avatar;
+mod hooks;
+mod net;
 mod settings;
 mod shell;
 mod studio;
@@ -32,8 +37,10 @@ fn link_arg<I: IntoIterator<Item = String>>(args: I) -> Option<String> {
 pub fn run() {
     let app = tauri::Builder::default()
         // a second start goes to the running AniBlox: a link starts a launch, otherwise the window opens
-        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| match link_arg(args) {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| match link_arg(args.clone()) {
             Some(link) => launch::start(app, Some(link), true),
+            // the Roblox shortcut, while AniBlox is already running
+            None if args.iter().any(|a| a == "--roblox") => launch::start(app, None, true),
             None => ui::open_main(app),
         }))
         .plugin(tauri_plugin_dialog::init())
@@ -52,16 +59,20 @@ pub fn run() {
             if handle_links {
                 let _ = protocol::register();
             }
+            protocol::guard(app.handle());
             if let Err(e) = tray::create(app.handle()) {
                 crate::util::log(format!("{e}"));
             }
             match link_arg(std::env::args()) {
                 Some(link) => launch::start(app.handle(), Some(link), true),
+                // the Roblox shortcut: straight to Roblox, the launcher window stays closed
+                None if std::env::args().any(|a| a == "--roblox") => launch::start(app.handle(), None, true),
                 // started with Windows: stay in the tray
                 None if std::env::args().any(|a| a == "--tray") => {}
                 None => ui::open_main(app.handle()),
             }
             notify::start(app.handle());
+            hooks::start(app.handle());
             studio::start(app.handle());
             hotkeys::reload(app.handle());
             system::check_on_start(app.handle());
@@ -121,6 +132,35 @@ pub fn run() {
             auth::refresh_account,
             servers::list_servers,
             servers::server_place,
+            servers::servers_warmup,
+            servers::pick_server,
+            people::friends_all,
+            people::user_profile,
+            people::unfriend,
+            people::search_users,
+            avatar::avatar_current,
+            avatar::avatar_image,
+            avatar::avatar_inventory,
+            avatar::avatar_apply,
+            avatar::avatar_outfits,
+            avatar::avatar_outfit_wear,
+            avatar::avatar_wardrobe,
+            avatar::avatar_save,
+            avatar::avatar_rename,
+            avatar::avatar_delete,
+            avatar::avatar_for_game,
+            avatar::avatar_owned,
+            avatar::avatar_of_user,
+            hooks::hooks_get,
+            hooks::hooks_set_webhook,
+            hooks::hooks_test,
+            hooks::hooks_set,
+            hooks::cloud_connect,
+            hooks::cloud_disconnect,
+            hooks::cloud_set_signin,
+            games::game_thumbnail,
+            net::net_check,
+            net::net_open_settings,
             servers::friends_in_game,
             studio::studio_status,
             studio::studio_install,
