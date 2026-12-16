@@ -45,6 +45,7 @@ export function DiscordHooks() {
     ["online", L("Друг или игрок появился в сети", "A friend or player came online"), true],
     ["update", L("Игра обновилась", "A game was updated"), true],
     ["players", L("В игре больше N игроков", "A game passed N players"), true],
+    ["wish", L("Вещь из желаемого подешевела", "A wishlist item got cheaper"), false],
   ];
 
   return (
@@ -151,21 +152,30 @@ function Cloud({ v, setV, busy, run, signedIn, confirm }: {
   const [token, setToken] = useState("");
   const [signin, setSignin] = useState(false);
   const [open, setOpen] = useState(false);
+  // the switch moves at once; the cloud catches up in the background (or it flips back)
+  const [want, setWant] = useState<boolean | null>(null);
+  const shownOn = want ?? v.cloudSignin;
+  const flip = (on: boolean) => {
+    setWant(on);
+    api.cloudSetSignin(on).then((x) => {
+      setV(x);
+      toast(on ? L("Облако теперь следит за друзьями", "The cloud now watches your friends") : L("Вход удалён из облака", "Sign-in removed from the cloud"), "ok");
+    }).catch(fail).finally(() => setWant(null));
+  };
 
   const connected = v.cloud && (
       <section className="tile hk hk--cloud">
         <h2 className="tile__title"><Icon name="globe" size={17} /> {L("Облако", "Cloud")} <span className="hk__on"><i />{L("работает", "running")}</span></h2>
         <p className="muted small">
-          {v.cloudSignin
+          {shownOn
             ? L("Друзья, игроки и игры отслеживаются круглосуточно, даже когда ПК выключен.", "Friends, players and games are watched around the clock, even with the PC off.")
             : L("Игроки и игры отслеживаются круглосуточно. Друзья — только пока запущен AniBlox.", "Players and games are watched around the clock. Friends — only while AniBlox runs.")}
         </p>
-        <label className={`hk__signin ${v.cloudSignin ? "hk__signin--on" : ""}`}>
-          <Toggle on={v.cloudSignin} label={L("Дать облаку вход в Roblox", "Give the cloud the Roblox sign-in")} onChange={(on) => {
-            if (busy) return;
+        <label className={`hk__signin ${shownOn ? "hk__signin--on" : ""}`}>
+          <Toggle on={shownOn} label={L("Дать облаку вход в Roblox", "Give the cloud the Roblox sign-in")} onChange={(on) => {
+            if (want !== null) return;
             if (on) { setSignin(true); return; }
-            if (!v.cloudSignin) { setSignin(false); return; }
-            void run("signin", async () => { setV(await api.cloudSetSignin(false)); toast(L("Вход удалён из облака", "Sign-in removed from the cloud"), "ok"); });
+            flip(false);
           }} />
           <div>
             <div className="strong">{L("Друзья, даже когда ПК выключен", "Friends even with the PC off")}</div>
@@ -239,15 +249,11 @@ function Cloud({ v, setV, busy, run, signedIn, confirm }: {
             </button>
           </form>
       </GuideWindow>
-        <GuideWindow open={signin && v.cloud && !v.cloudSignin} onClose={() => !busy && setSignin(false)} title={L("Вход Roblox для облака", "Roblox sign-in for the cloud")} icon="shield">
+        <GuideWindow open={signin && v.cloud && !shownOn} onClose={() => setSignin(false)} title={L("Вход Roblox для облака", "Roblox sign-in for the cloud")} icon="shield">
           <SigninWarn signedIn={signedIn} />
           <div className="modal__btns">
-            <button className="btn btn--ghost" disabled={!!busy} onClick={() => setSignin(false)}>{L("Отмена", "Cancel")}</button>
-            <button className="btn" disabled={!!busy || !signedIn} onClick={() => void run("signin", async () => {
-              setV(await api.cloudSetSignin(true));
-              setSignin(false);
-              toast(L("Облако теперь следит за друзьями", "The cloud now watches your friends"), "ok");
-            })}>{busy === "signin" ? L("Передаю…", "Sending…") : L("Включить", "Turn on")}</button>
+            <button className="btn btn--ghost" onClick={() => setSignin(false)}>{L("Отмена", "Cancel")}</button>
+            <button className="btn" disabled={!signedIn} onClick={() => { setSignin(false); flip(true); }}>{L("Включить", "Turn on")}</button>
           </div>
         </GuideWindow>
     </>
@@ -276,19 +282,24 @@ export const isWatchedGame = (v: HooksView | null, g: { placeId: number; univers
 export const isWatchedPerson = (v: HooksView | null, id: number) => !!v?.people.some((x) => x.id === id);
 
 /** Stops watching a player or a game. */
-export async function unwatchInDiscord(item: { personId?: number; game?: { placeId: number; universeId?: number } }): Promise<HooksView> {
+/** Stops watching; returns how to put it back (for undo). */
+export async function unwatchInDiscord(item: { personId?: number; game?: { placeId: number; universeId?: number } }): Promise<() => Promise<void>> {
   const v = await api.hooksGet();
   const people = item.personId ? v.people.filter((p) => p.id !== item.personId) : v.people;
   const games = item.game ? v.games.filter((g) => !isWatchedGame({ ...v, games: [g] }, item.game!)) : v.games;
   const next = await api.hooksSet(v.events, people, games);
   setWatched(next);
-  return next;
+  return async () => {
+    const now = await api.hooksGet();
+    const back = await api.hooksSet(now.events, [...now.people, ...v.people.filter((p) => !now.people.some((x) => x.id === p.id))], [...now.games, ...v.games.filter((g) => !now.games.some((x) => x.universeId === g.universeId))]);
+    setWatched(back);
+  };
 }
 
 /** "Watch in Discord" for a player or a game (adds to the list in Settings → Discord). */
 export async function watchInDiscord(item: { person?: { id: number; name: string }; game?: { universeId: number; placeId: number; name: string } }): Promise<HooksView> {
   const v = await api.hooksGet();
-  if (!v.hasWebhook) throw new Error("Сначала подключи вебхук: Настройки → Discord");
+  if (!v.hasWebhook) throw new Error(document.documentElement.lang === "en" ? "Connect a webhook first: Settings → Discord" : "Сначала подключи вебхук: Настройки → Discord");
   const people = item.person && !v.people.some((p) => p.id === item.person!.id) ? [...v.people, item.person] : v.people;
   const games = item.game && !v.games.some((g) => g.universeId === item.game!.universeId) ? [...v.games, { ...item.game, players: 0 }] : v.games;
   const next = await api.hooksSet(v.events, people, games);

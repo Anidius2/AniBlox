@@ -21,6 +21,8 @@ const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STA
 const CF: &str = "https://api.cloudflare.com/client/v4";
 const SCRIPT: &str = "aniblox-cloud";
 const WORKER_JS: &str = include_str!("cloud_worker.js");
+/// the bot's picture and the footer mark
+const LOGO: &str = "https://raw.githubusercontent.com/Anidius2/AniBlox/main/src-tauri/icons/128x128@2x.png";
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase", default)]
@@ -35,6 +37,13 @@ pub struct Events {
     pub update: bool,
     /// a watched game passed its player count (cloud only)
     pub players: bool,
+    /// an item from the wishlist went on sale, got cheaper or hit the wanted price
+    #[serde(default = "yes")]
+    pub wish: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -67,6 +76,8 @@ pub struct Cloud {
     pub sent: String,
     /// the Roblox account the sign-in belongs to
     pub user_id: u64,
+    /// fingerprint of the cloud script that was uploaded (a newer AniBlox uploads its own)
+    pub script: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -78,6 +89,8 @@ struct Store {
     people: Vec<Person>,
     games: Vec<WatchedGame>,
     cloud: Option<Cloud>,
+    /// the theme's accent colour: the stripe on every card
+    color: u32,
 }
 
 /// What the settings page sees: no secrets.
@@ -99,7 +112,7 @@ fn path() -> std::path::PathBuf {
 }
 
 fn load() -> Store {
-    read_json(&path()).unwrap_or_else(|| Store { events: Events { game: true, session: true, update: true, players: true, online: false }, ..Default::default() })
+    read_json(&path()).unwrap_or_else(|| Store { events: Events { game: true, session: true, update: true, players: true, online: false, wish: true }, ..Default::default() })
 }
 
 fn save(s: &Store) -> Res<()> {
@@ -138,7 +151,7 @@ pub fn hooks_get() -> View {
 
 static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
 
-fn ru() -> bool {
+pub fn ru() -> bool {
     use tauri::Manager;
     APP.get().map(|a| a.state::<crate::settings::SettingsStore>().get().is_ru()).unwrap_or(true)
 }
@@ -150,22 +163,73 @@ async fn send(webhook: &str, embeds: Vec<Value>) -> Res<()> {
         return Ok(());
     }
     for chunk in embeds.chunks(10) {
-        let r = crate::deploy::http()
-            .post(webhook)
-            .timeout(Duration::from_secs(10))
-            .json(&json!({ "username": "AniBlox", "embeds": chunk }))
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
-        if !r.status().is_success() {
-            return Err(match r.status().as_u16() {
-                401 | 404 => "Discord не принял вебхук — возможно, его удалили в канале".into(),
-                429 => "Discord просит подождать: слишком много сообщений".into(),
-                s => format!("Discord ответил ошибкой {s}"),
-            });
-        }
+        post(webhook, json!({ "username": "AniBlox", "avatar_url": LOGO, "embeds": chunk }), false).await?;
     }
     Ok(())
+}
+
+/// One card with a link button under it. Discord lets plain webhooks send link buttons only
+/// with `with_components`; if it refuses, the card goes again with the link inside the text.
+async fn send_with_button(webhook: &str, mut embed: Value, label: &str, url: &str) -> Res<()> {
+    let button = json!([{ "type": 1, "components": [{ "type": 2, "style": 5, "label": label, "url": url }] }]);
+    let body = json!({ "username": "AniBlox", "avatar_url": LOGO, "embeds": [embed.clone()], "components": button });
+    if post(webhook, body, true).await.is_ok() {
+        return Ok(());
+    }
+    let text = embed["description"].as_str().unwrap_or("").to_string();
+    embed["description"] = json!(if text.is_empty() { format!("[{label} →]({url})") } else { format!("{text}\n[{label} →]({url})") });
+    send(webhook, vec![embed]).await
+}
+
+async fn post(webhook: &str, body: Value, components: bool) -> Res<()> {
+    let url = if components { format!("{webhook}{}with_components=true", if webhook.contains('?') { "&" } else { "?" }) } else { webhook.to_string() };
+    let r = crate::deploy::http().post(url).timeout(Duration::from_secs(10)).json(&body).send().await.map_err(|e| e.to_string())?;
+    if !r.status().is_success() {
+        return Err(match r.status().as_u16() {
+            401 | 404 => "Discord не принял вебхук — возможно, его удалили в канале".into(),
+            429 => "Discord просит подождать: слишком много сообщений".into(),
+            s => format!("Discord ответил ошибкой {s}"),
+        });
+    }
+    Ok(())
+}
+
+/// The theme colour (falls back to Discord's own blue before the launcher has told it).
+fn color() -> u32 {
+    match load().color {
+        0 => 0x5865f2,
+        c => c,
+    }
+}
+
+fn footer() -> Value {
+    json!({ "text": "AniBlox", "icon_url": LOGO })
+}
+
+/// The launcher tells the colour of the current theme.
+#[tauri::command]
+pub fn hooks_color(hex: String) -> Res<()> {
+    let c = u32::from_str_radix(hex.trim().trim_start_matches('#'), 16).map_err(|_| "Не цвет")?;
+    let mut s = load();
+    if s.color == c {
+        return Ok(());
+    }
+    s.color = c;
+    save(&s)?;
+    if s.cloud.is_some() {
+        tauri::async_runtime::spawn(async move {
+            let _ = push_config(&s).await;
+        });
+    }
+    Ok(())
+}
+
+/// A game's wide cover (16:9).
+async fn cover(place_id: u64) -> Option<String> {
+    if place_id == 0 {
+        return None;
+    }
+    crate::games::game_thumbnail(place_id).await.ok()
 }
 
 fn valid_hook(url: &str) -> bool {
@@ -203,7 +267,20 @@ pub async fn hooks_test() -> Res<()> {
     } else {
         ("AniBlox is connected", "Notifications will come here.")
     };
-    send(&hook, vec![json!({ "title": t, "description": d, "color": 0x22c55e, "timestamp": now_iso() })]).await
+    // a sample in the real look: the account, the last game played (or a popular one), its cover
+    let mut e = json!({ "title": t, "description": d, "color": color(), "footer": footer(), "timestamp": now_iso() });
+    if let Some(a) = crate::auth::accounts().active {
+        let who = if a.display_name.is_empty() || a.display_name == a.name { a.name.clone() } else { format!("{} (@{})", a.display_name, a.name) };
+        e["author"] = json!({ "name": who, "url": format!("https://www.roblox.com/users/{}/profile", a.id) });
+        if !a.avatar.is_empty() {
+            e["author"]["icon_url"] = json!(a.avatar);
+        }
+    }
+    let place = crate::activity::history().iter().map(|h| if h.root_place_id > 0 { h.root_place_id } else { h.place_id }).find(|p| *p > 0).unwrap_or(4924922222);
+    if let Some(img) = cover(place).await {
+        e["image"] = json!({ "url": img });
+    }
+    send_with_button(&hook, e, if ru() { "Открыть AniBlox" } else { "Open AniBlox" }, "https://github.com/Anidius2/AniBlox/releases/latest").await
 }
 
 fn now_iso() -> String {
@@ -253,25 +330,40 @@ pub fn friend_playing(f: &crate::servers::FriendInGame) {
     }
     let Some(hook) = open(&s.webhook) else { return };
     let ru = ru();
-    let name = if f.display_name.is_empty() { f.name.clone() } else { f.display_name.clone() };
-    let place = if f.place_id > 0 { f.place_id } else { f.root_place_id };
-    let mut e = json!({
-        "author": { "name": format!("{} · @{}", if ru { "Друг" } else { "Friend" }, f.name), "url": format!("https://www.roblox.com/users/{}/profile", f.id) },
-        "title": if f.game.is_empty() { if ru { format!("{name} зашёл в игру") } else { format!("{name} started playing") } } else if ru { format!("{name} играет в {}", f.game) } else { format!("{name} is playing {}", f.game) },
-        "color": 0x22c55e,
-        "timestamp": now_iso(),
-    });
-    if place > 0 {
-        e["url"] = json!(format!("https://www.roblox.com/games/{place}"));
-        if !f.job_id.is_empty() {
-            e["description"] = json!(format!("[{}](https://www.roblox.com/games/start?placeId={place}&gameInstanceId={})", if ru { "Зайти к нему на сервер" } else { "Join their server" }, f.job_id));
-        }
-    }
-    if !f.avatar.is_empty() {
-        e["thumbnail"] = json!({ "url": f.avatar });
-    }
+    let f = f.clone();
     tauri::async_runtime::spawn(async move {
-        let _ = send(&hook, vec![e]).await;
+        let name = if f.display_name.is_empty() { f.name.clone() } else { f.display_name.clone() };
+        let place = if f.root_place_id > 0 { f.root_place_id } else { f.place_id };
+        let who = if f.name.is_empty() { name.clone() } else { format!("@{}", f.name) };
+        // the title is what a phone notification shows: it says who and what on its own
+        let title = match (f.game.is_empty(), ru) {
+            (false, true) => format!("{name} играет в {}", f.game),
+            (false, false) => format!("{name} is playing {}", f.game),
+            (true, true) => format!("{name} в игре"),
+            (true, false) => format!("{name} is in a game"),
+        };
+        let mut e = json!({
+            "author": { "name": who, "url": format!("https://www.roblox.com/users/{}/profile", f.id) },
+            "title": title,
+            "color": color(),
+            "footer": footer(),
+            "timestamp": now_iso(),
+        });
+        if !f.avatar.is_empty() {
+            e["author"]["icon_url"] = json!(f.avatar);
+        }
+        if place > 0 {
+            e["url"] = json!(format!("https://www.roblox.com/games/{place}"));
+        }
+        if let Some(img) = cover(place).await {
+            e["image"] = json!({ "url": img });
+        }
+        let _ = if f.place_id > 0 && !f.job_id.is_empty() {
+            let join = format!("https://www.roblox.com/games/start?placeId={}&gameInstanceId={}", f.place_id, f.job_id);
+            send_with_button(&hook, e, if ru { "Зайти к нему" } else { "Join them" }, &join).await
+        } else {
+            send(&hook, vec![e]).await
+        };
     });
 }
 
@@ -286,17 +378,74 @@ pub fn session_ended(name: &str, place_id: u64, icon: &str, minutes: u64, locati
     let time = if minutes >= 60 { format!("{} ч {} мин", minutes / 60, minutes % 60) } else { format!("{minutes} мин") };
     let time = if ru { time } else { time.replace(" ч ", " h ").replace(" мин", " min") };
     let mut e = json!({
-        "title": if ru { format!("Сыграно: {name}") } else { format!("Played: {name}") },
-        "description": if location.is_empty() { time.clone() } else { format!("{time} · {location}") },
+        "author": { "name": if ru { "Моя игра" } else { "My session" } },
+        "title": if ru { format!("{name}: сыграно {time}") } else { format!("{name}: played {time}") },
         "url": format!("https://www.roblox.com/games/{place_id}"),
-        "color": 0x6366f1,
+        "description": if location.is_empty() { Value::Null } else { json!(location) },
+        "color": color(),
+        "footer": footer(),
         "timestamp": now_iso(),
     });
-    if !icon.is_empty() {
-        e["thumbnail"] = json!({ "url": icon });
+    let icon = icon.to_string();
+    tauri::async_runtime::spawn(async move {
+        match cover(place_id).await {
+            Some(img) => e["image"] = json!({ "url": img }),
+            None if !icon.is_empty() => e["thumbnail"] = json!({ "url": icon }),
+            None => {}
+        }
+        let _ = send(&hook, vec![e]).await;
+    });
+}
+
+/// Wishlist prices changed (from AniBlox's own check). The cloud posts these itself when connected.
+pub fn wish_changes(changes: &[(crate::wishlist::Wish, crate::wishlist::Change)]) {
+    let s = load();
+    if !s.events.wish || s.cloud.is_some() {
+        return;
+    }
+    let Some(hook) = open(&s.webhook) else { return };
+    let ru = ru();
+    let embeds: Vec<Value> = changes
+        .iter()
+        .map(|(w, c)| {
+            let price = |p: Option<i64>| p.map(|p| if p == 0 { if ru { "бесплатно".to_string() } else { "free".to_string() } } else { format!("{p} R$") }).unwrap_or_default();
+            let now = price(w.item.best());
+            let item = &w.item.name;
+            let (title, desc) = match c {
+                crate::wishlist::Change::OnSale => if ru { (format!("Снова в продаже: {item}"), format!("Цена **{now}**")) } else { (format!("On sale again: {item}"), format!("Price **{now}**")) },
+                crate::wishlist::Change::Cheaper(old) => (if ru { format!("Подешевела: {item}") } else { format!("Cheaper: {item}") }, format!("~~{old} R$~~ → **{now}**")),
+                crate::wishlist::Change::Target => if ru { (format!("По твоей цене: {item}"), format!("Сейчас **{now}**")) } else { (format!("At your price: {item}"), format!("Now **{now}**")) },
+            };
+            let mut e = json!({
+                "author": { "name": if ru { "Желаемое" } else { "Wishlist" } },
+                "title": title,
+                "description": desc,
+                "url": crate::wishlist::page_url(&w.item),
+                "color": color(),
+                "footer": footer(),
+                "timestamp": now_iso(),
+            });
+            if !w.item.icon.is_empty() {
+                e["thumbnail"] = json!({ "url": w.item.icon });
+            }
+            e
+        })
+        .collect();
+    tauri::async_runtime::spawn(async move {
+        let _ = send(&hook, embeds).await;
+    });
+}
+
+/// The wishlist changed: the cloud gets the new list.
+pub fn wishlist_changed() {
+    let s = load();
+    if s.cloud.is_none() {
+        return;
     }
     tauri::async_runtime::spawn(async move {
-        let _ = send(&hook, vec![e]).await;
+        if let Err(e) = push_config(&s).await {
+            crate::util::log(format!("cloud wishlist: {e}"));
+        }
     });
 }
 
@@ -345,6 +494,9 @@ async fn push_config(s: &Store) -> Res<()> {
         "ev": s.events,
         "people": s.people,
         "games": s.games,
+        "color": if s.color == 0 { 0x5865f2 } else { s.color },
+        "logo": LOGO,
+        "wish": crate::wishlist::load().iter().map(|w| json!({ "id": w.item.id, "kind": w.item.kind, "name": w.item.name, "icon": w.item.icon, "target": w.target })).collect::<Vec<_>>(),
     });
     kv_put(&token, c, "config", cfg.to_string()).await
 }
@@ -398,6 +550,9 @@ async fn deploy(s: &mut Store, signin: Option<(&str, u64)>) -> Res<()> {
     }
     // once a minute
     cf(&token, reqwest::Method::PUT, &format!("/accounts/{}/workers/scripts/{SCRIPT}/schedules", c.account_id), Some(json!([{ "cron": "* * * * *" }]))).await?;
+    if let Some(cl) = s.cloud.as_mut() {
+        cl.script = fingerprint(WORKER_JS);
+    }
     save(s)?;
     push_config(s).await
 }
@@ -425,7 +580,7 @@ pub async fn cloud_connect(token: String, signin: bool) -> Res<View> {
             .ok_or("Cloudflare не создал хранилище")?
             .to_string(),
     };
-    s.cloud = Some(Cloud { account_id, namespace_id, token: seal(&token)?, with_signin: signin, sent: String::new(), user_id: 0 });
+    s.cloud = Some(Cloud { account_id, namespace_id, token: seal(&token)?, with_signin: signin, ..Default::default() });
     let session = if signin { crate::auth::cookie().zip(crate::auth::accounts().active.map(|a| a.id)) } else { None };
     if signin && session.is_none() {
         return Err("Чтобы облако видело друзей, войди в аккаунт Roblox в AniBlox".into());
@@ -502,13 +657,21 @@ pub fn start(app: &tauri::AppHandle) {
         tokio::time::sleep(Duration::from_secs(20)).await;
         loop {
             let mut s = load();
-            if let Some(c) = s.cloud.clone().filter(|c| c.with_signin) {
-                if let (Some(cookie), Some(user)) = (crate::auth::cookie(), crate::auth::accounts().active.map(|a| a.id)) {
-                    if fingerprint(&cookie) != c.sent || user != c.user_id {
-                        if let Err(e) = deploy(&mut s, Some((&cookie, user))).await {
-                            crate::util::log(format!("cloud resync: {e}"));
-                        }
+            if let Some(c) = s.cloud.clone() {
+                let old_script = c.script != fingerprint(WORKER_JS);
+                let res = if c.with_signin {
+                    // a new key comes with every upload, so the sign-in has to go with it
+                    match (crate::auth::cookie(), crate::auth::accounts().active.map(|a| a.id)) {
+                        (Some(cookie), Some(user)) if old_script || fingerprint(&cookie) != c.sent || user != c.user_id => deploy(&mut s, Some((&cookie, user))).await,
+                        _ => Ok(()),
                     }
+                } else if old_script {
+                    deploy(&mut s, None).await
+                } else {
+                    Ok(())
+                };
+                if let Err(e) = res {
+                    crate::util::log(format!("cloud resync: {e}"));
                 }
             }
             tokio::time::sleep(Duration::from_secs(600)).await;

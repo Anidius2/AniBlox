@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { api, serverLink, type Friend, type Profile } from "../api";
+import { api, errText, serverLink, type Friend, type Profile } from "../api";
 import { Icon } from "../components/Icon";
 import { useStore } from "../store";
 import { usePresence } from "../presence";
@@ -54,16 +54,16 @@ function usePerson() {
   const toggleAllowed = (id: number, name: string) => {
     const list = settings?.joinFriends ?? [];
     const on = list.includes(id);
-    void update({ joinFriends: on ? list.filter((x) => x !== id) : [...list, id] }).then(() =>
-      toast(on ? L(`Случайный сервер больше не закинет к ${name}`, `Random picks won't put you with ${name}`) : L(`Случайный сервер может закинуть к ${name}`, `Random picks may put you with ${name}`), "ok"),
-    );
+    void update({ joinFriends: on ? list.filter((x) => x !== id) : [...list, id] }, {
+      label: on ? L(`Случайный сервер больше не закинет к ${name}`, `Random picks won't put you with ${name}`) : L(`Случайный сервер может закинуть к ${name}`, `Random picks may put you with ${name}`),
+    });
   };
   const unfriend = async (id: number, name: string, after: () => void) => {
     if (!(await confirm(L(`Удалить ${name} из друзей? Это действие в твоём аккаунте Roblox.`, `Remove ${name} from friends? This changes your Roblox account.`)))) return;
     try {
       await api.unfriend(id);
       const list = settings?.joinFriends ?? [];
-      if (list.includes(id)) void update({ joinFriends: list.filter((x) => x !== id) });
+      if (list.includes(id)) void update({ joinFriends: list.filter((x) => x !== id) }, { silent: true });
       toast(L(`${name} больше не в друзьях`, `${name} is no longer your friend`), "ok");
       after();
     } catch (e) {
@@ -182,7 +182,7 @@ function FriendList({ onOpen }: { onOpen: (id: number) => void }) {
 const GROUPS_SHOWN = 9;
 
 function ProfileView({ id, onBack }: { id: number; onBack: (() => void) | null }) {
-  const { L, lang, fail, closePeople, showGame, openAvatar, account, toast } = useStore();
+  const { L, lang, fail, closePeople, showGame, openAvatar, account, toast, remember } = useStore();
   const person = usePerson();
   const watched = useWatched();
   const [p, setP] = useState<Profile | null>(null);
@@ -192,7 +192,7 @@ function ProfileView({ id, onBack }: { id: number; onBack: (() => void) | null }
     setP(null);
     setErr(null);
     setAllGroups(false);
-    api.userProfile(id).then(setP).catch((e) => setErr(String(e)));
+    api.userProfile(id).then(setP).catch((e) => setErr(errText(e)));
   }, [id]);
   const num = (x: number) => x.toLocaleString(lang === "ru" ? "ru-RU" : "en-US");
   const since = p?.created ? new Date(p.created).toLocaleDateString(lang === "ru" ? "ru-RU" : "en-US", { year: "numeric", month: "long", day: "numeric" }) : "";
@@ -243,7 +243,7 @@ function ProfileView({ id, onBack }: { id: number; onBack: (() => void) | null }
                   <button className="btn btn--ghost" onClick={() => person.page(p.id)}><Icon name="external" size={15} /> {L("На сайте", "Website")}</button>
                   {account && account.id !== p.id && (
                     isWatchedPerson(watched, p.id) ? (
-                      <button className="btn btn--ghost" onClick={() => void unwatchInDiscord({ personId: p.id }).then(() => toast(L(`Больше не слежу за ${name}`, `Stopped watching ${name}`), "ok")).catch(fail)}>
+                      <button className="btn btn--ghost" onClick={() => void unwatchInDiscord({ personId: p.id }).then((undo) => remember(L(`Больше не слежу за ${name}`, `Stopped watching ${name}`), undo, () => unwatchInDiscord({ personId: p.id }))).catch(fail)}>
                         <Icon name="discord" size={15} /> {L("Не следить в Discord", "Stop watching")}
                       </button>
                     ) : (

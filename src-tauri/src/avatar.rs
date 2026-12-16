@@ -277,7 +277,7 @@ pub fn avatar_wardrobe() -> Wardrobe {
 pub fn avatar_save(name: String, look: Look, image: String) -> Res<Wardrobe> {
     let mut w = wardrobe();
     let id = format!("o{}{:03}", now(), w.saved.len() % 1000);
-    let name = if name.trim().is_empty() { format!("Образ {}", w.saved.len() + 1) } else { name.trim().to_string() };
+    let name = if name.trim().is_empty() { format!("{} {}", if crate::hooks::ru() { "Образ" } else { "Outfit" }, w.saved.len() + 1) } else { name.trim().to_string() };
     w.saved.insert(0, Saved { id, name, look, image, saved: now() });
     write_json(&wardrobe_path(), &w)?;
     Ok(w)

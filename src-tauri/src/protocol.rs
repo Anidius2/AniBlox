@@ -109,7 +109,9 @@ pub fn guard(app: &tauri::AppHandle) {
         let mut tick = 0u32;
         loop {
             let s = app.state::<crate::settings::SettingsStore>().get();
-            if s.handle_links {
+            // a test build (npm run tauri dev) must not take links and shortcuts: they would
+            // point at a program that only works while the dev server runs
+            if s.handle_links && crate::util::real_install() {
                 if !is_registered() {
                     let _ = register();
                 }

@@ -17,6 +17,9 @@ export default {
 };
 
 const ROBLOX_HOSTS = ["roblox.com"];
+// card look: the stripe takes the launcher's theme colour, the footer carries the logo
+const STYLE = { color: 0x5865f2, logo: "" };
+const footer = () => (STYLE.logo ? { text: "AniBlox", icon_url: STYLE.logo } : { text: "AniBlox" });
 
 // The schedule can't run more often than once a minute, so each run checks twice: now and
 // 30 seconds later. The second check reuses what the first one read (no extra storage reads);
@@ -28,7 +31,9 @@ async function twice(env) {
     state: (await env.KV.get("state", "json")) || {},
     cookie: undefined,
   };
+  mem.pass = 1;
   await run(env, mem);
+  mem.pass = 2;
   const wait = 30000 - (Date.now() - started);
   if (wait > 1000) {
     await new Promise((r) => setTimeout(r, wait));
@@ -44,6 +49,8 @@ async function run(env, mem) {
   const T = (a, b) => (ru ? a : b);
   const ev = cfg.ev || {};
   const out = [];
+  STYLE.color = cfg.color || 0x5865f2;
+  STYLE.logo = cfg.logo || "";
 
   let cookie = null;
   if (cfg.friends && !state.authDead) {
@@ -78,7 +85,8 @@ async function run(env, mem) {
             "Roblox обновил вход, и облако больше не видит друзей. Открой AniBlox на ПК — он всё обновит сам.",
             "Roblox renewed the sign-in and the cloud can't see friends now. Open AniBlox on your PC — it updates this by itself.",
           ),
-          color: 0xf59e0b,
+          color: STYLE.color,
+          footer: footer(),
         });
       }
     }
@@ -93,6 +101,13 @@ async function run(env, mem) {
   if (Array.isArray(cfg.games) && cfg.games.length) {
     try {
       await games(cfg.games, ev, state, out, T);
+    } catch {}
+  }
+
+  if (Array.isArray(cfg.wish) && cfg.wish.length && ev.wish !== false) {
+    try {
+      // prices don't change by the second: the first pass of every fifth minute is enough
+      if (mem.pass === 1 && new Date().getUTCMinutes() % 5 === 0) await wishlist(cfg.wish, state, out, T);
     } catch {}
   }
 
@@ -113,7 +128,7 @@ async function roblox(url, cookie, body) {
   if (cookie) headers.Cookie = ".ROBLOSECURITY=" + cookie;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   for (let i = 0; i < 2; i++) {
-    if (csrf && cookie && body !== undefined) headers["x-csrf-token"] = csrf;
+    if (csrf && body !== undefined) headers["x-csrf-token"] = csrf;
     const r = await fetch(url, { method: body === undefined ? "GET" : "POST", headers, body: body === undefined ? undefined : JSON.stringify(body) });
     if (r.status === 403 && r.headers.get("x-csrf-token")) {
       csrf = r.headers.get("x-csrf-token");
@@ -168,31 +183,70 @@ async function watch(ids, cookie, kind, ev, state, out, T, friends) {
   state.seeded[kind] = true;
   if (!changed.length) return;
   const uids = changed.slice(0, 10).map((c) => c.p.userId);
-  const [users, heads] = await Promise.all([
-    roblox("https://users.roblox.com/v1/users", null, { userIds: uids, excludeBannedUsers: false }).catch(() => ({ data: [] })),
+  const [known, heads] = await Promise.all([
+    names(uids, cookie, state),
     roblox(`https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=${uids.join(",")}&size=150x150&format=Png&isCircular=false`, null).catch(() => ({ data: [] })),
   ]);
+  const covers = await gameCovers(changed.slice(0, 10).filter((c) => c.type === "game").map((c) => c.p.universeId));
   for (const c of changed.slice(0, 10)) {
-    const u = (users.data || []).find((x) => x.id === c.p.userId) || {};
+    const [display, login] = known[c.p.userId] || [];
     const head = (heads.data || []).find((x) => x.targetId === c.p.userId);
-    const name = u.displayName || u.name || String(c.p.userId);
-    const who = friends ? T("Друг", "Friend") : T("Игрок", "Player");
-    const place = c.p.placeId || c.p.rootPlaceId;
+    const name = display || login || String(c.p.userId);
+    const who = login && name !== login ? `${name} (@${login})` : name;
+    const place = c.p.rootPlaceId || c.p.placeId;
+    // the title is what a phone notification shows: it says who and what on its own
     const embed = {
-      author: { name: `${who} · @${u.name || c.p.userId}`, url: `https://www.roblox.com/users/${c.p.userId}/profile` },
-      color: c.type === "game" ? 0x22c55e : 0x38bdf8,
-      thumbnail: head && head.imageUrl ? { url: head.imageUrl } : undefined,
+      author: { name: login ? `@${login}` : who, url: `https://www.roblox.com/users/${c.p.userId}/profile`, icon_url: head && head.imageUrl ? head.imageUrl : undefined },
+      color: STYLE.color,
+      footer: footer(),
       timestamp: new Date().toISOString(),
     };
+    let button;
     if (c.type === "game") {
-      embed.title = c.p.lastLocation ? T(`${name} играет в ${c.p.lastLocation}`, `${name} is playing ${c.p.lastLocation}`) : T(`${name} зашёл в игру`, `${name} started playing`);
+      embed.title = c.p.lastLocation ? T(`${name} играет в ${c.p.lastLocation}`, `${name} is playing ${c.p.lastLocation}`) : T(`${name} в игре`, `${name} is in a game`);
       if (place) embed.url = `https://www.roblox.com/games/${place}`;
-      if (place && c.p.gameId) embed.description = `[${T("Зайти к нему на сервер", "Join their server")}](https://www.roblox.com/games/start?placeId=${place}&gameInstanceId=${c.p.gameId})`;
+      const img = covers[c.p.universeId];
+      if (img) embed.image = { url: img };
+      if (c.p.placeId && c.p.gameId) button = { label: T("Зайти к нему", "Join them"), url: `https://www.roblox.com/games/start?placeId=${c.p.placeId}&gameInstanceId=${c.p.gameId}` };
     } else {
       embed.title = T(`${name} в сети`, `${name} is online`);
     }
-    out.push(embed);
+    out.push(button ? { embed, button } : embed);
   }
+}
+
+/** Wide 16:9 covers of these games. */
+async function gameCovers(universeIds) {
+  const ids = [...new Set(universeIds.filter(Boolean))];
+  if (!ids.length) return {};
+  const v = await roblox(`https://thumbnails.roblox.com/v1/games/multiget/thumbnails?universeIds=${ids.join(",")}&countPerUniverse=1&defaults=true&size=768x432&format=Png&isCircular=false`, null).catch(() => ({ data: [] }));
+  const map = {};
+  for (const d of v.data || []) {
+    const t = (d.thumbnails || [])[0];
+    if (t && t.imageUrl) map[d.universeId] = t.imageUrl;
+  }
+  return map;
+}
+
+/**
+ * Display names and logins of these users. Kept in the state, so each person is looked up once;
+ * the bulk lookup can be refused from a data centre, so single lookups are the fallback.
+ */
+async function names(uids, cookie, state) {
+  state.names = state.names || {};
+  const missing = uids.filter((id) => !state.names[id]);
+  if (missing.length) {
+    const got = await roblox("https://users.roblox.com/v1/users", cookie, { userIds: missing, excludeBannedUsers: false }).catch(() => null);
+    for (const u of (got && got.data) || []) state.names[u.id] = [u.displayName || u.name, u.name];
+    for (const id of missing.filter((id) => !state.names[id])) {
+      const u = await roblox(`https://users.roblox.com/v1/users/${id}`, cookie).catch(() => null);
+      if (u && u.name) state.names[id] = [u.displayName || u.name, u.name];
+    }
+    // don't let the list grow forever (KV values are small and cheap, but still)
+    const keys = Object.keys(state.names);
+    if (keys.length > 3000) for (const k of keys.slice(0, keys.length - 3000)) delete state.names[k];
+  }
+  return state.names;
 }
 
 /** Watched games: a new version came out, or the player count crossed the set number. */
@@ -217,31 +271,139 @@ async function games(list, ev, state, out, T) {
     if (s.u !== d.updated || s.h !== h) state.g[d.id] = { u: d.updated, h };
   }
   if (!fresh.length) return;
-  const icons = await roblox(`https://thumbnails.roblox.com/v1/games/icons?universeIds=${fresh.map((f) => f.d.id).join(",")}&size=150x150&format=Png&isCircular=false`, null).catch(() => ({ data: [] }));
+  const covers = await gameCovers(fresh.map((f) => f.d.id));
+  const n = (x) => Number(x || 0).toLocaleString(T("ru-RU", "en-US"));
   for (const f of fresh.slice(0, 10)) {
-    const icon = (icons.data || []).find((x) => x.targetId === f.d.id);
     out.push({
-      title: f.type === "update" ? T(`${f.d.name} обновилась`, `${f.d.name} was updated`) : T(`В ${f.d.name} больше ${f.n} игроков`, `${f.d.name} has more than ${f.n} players`),
-      description: T(`Сейчас играют: ${f.d.playing}`, `Playing now: ${f.d.playing}`),
+      author: { name: f.type === "update" ? T("Обновление", "Update") : T("Онлайн", "Players") },
+      title: f.type === "update" ? T(`${f.d.name}: вышло обновление`, `${f.d.name}: new update`) : T(`${f.d.name}: больше ${n(f.n)} игроков`, `${f.d.name}: over ${n(f.n)} players`),
+      description: T(`Сейчас играют **${n(f.d.playing)}**`, `**${n(f.d.playing)}** playing now`),
       url: `https://www.roblox.com/games/${f.d.rootPlaceId}`,
-      color: f.type === "update" ? 0xa855f7 : 0xf97316,
-      thumbnail: icon && icon.imageUrl ? { url: icon.imageUrl } : undefined,
+      color: STYLE.color,
+      image: covers[f.d.id] ? { url: covers[f.d.id] } : undefined,
+      footer: footer(),
       timestamp: new Date().toISOString(),
     });
   }
 }
 
+/** Price fields of a catalog entry → { price (null = off sale), resale, limited }. */
+function readItem(v) {
+  const status = String(v.priceStatus || "");
+  const off = v.isOffSale === true || /^off ?sale$/i.test(status);
+  const limited = (v.itemRestrictions || []).some((r) => String(r).includes("Limited") || r === "Collectible");
+  const soldOut = limited && v.unitsAvailableForConsumption === 0;
+  const price = off || soldOut ? null : /^free$/i.test(status) ? 0 : typeof v.price === "number" ? v.price : null;
+  const resale = v.lowestResalePrice > 0 ? v.lowestResalePrice : limited && v.lowestPrice > 0 ? v.lowestPrice : null;
+  return { price, resale, limited };
+}
+
+/** One item at a time, for when the batch request is refused from a data centre. */
+async function oneItem(w) {
+  if (w.kind === "Bundle") {
+    const v = await roblox(`https://catalog.roblox.com/v1/bundles/${w.id}/details`, null);
+    const p = v.product || {};
+    const c = v.collectibleItemDetail || {};
+    return { price: p.isForSale ? (p.isFree ? 0 : p.priceInRobux ?? null) : null, resale: c.lowestResalePrice > 0 ? c.lowestResalePrice : null, limited: !!v.collectibleItemDetail };
+  }
+  const v = await roblox(`https://economy.roblox.com/v2/assets/${w.id}/details`, null);
+  const c = v.CollectiblesItemDetails || {};
+  const limited = !!(v.IsLimited || v.IsLimitedUnique || v.CollectibleItemId);
+  const soldOut = limited && v.Remaining === 0;
+  return { price: v.IsForSale && !soldOut ? (v.IsPublicDomain ? 0 : v.PriceInRobux ?? 0) : null, resale: c.CollectibleLowestResalePrice > 0 ? c.CollectibleLowestResalePrice : null, limited };
+}
+
+const best = (i) => (i.price == null ? i.resale : i.resale == null ? i.price : Math.min(i.price, i.resale));
+
+/** Wishlist: on sale again, cheaper, or at the wanted price. */
+async function wishlist(list, state, out, T) {
+  state.w = state.w || {};
+  const key = (w) => `${w.kind}:${w.id}`;
+  const fresh = {};
+  try {
+    for (let i = 0; i < list.length; i += 100) {
+      const items = list.slice(i, i + 100).map((w) => ({ itemType: w.kind || "Asset", id: w.id }));
+      const v = await roblox("https://catalog.roblox.com/v1/catalog/items/details", null, { items });
+      for (const d of v.data || []) fresh[`${/bundle/i.test(String(d.itemType)) || d.itemType === 2 ? "Bundle" : "Asset"}:${d.id}`] = readItem(d);
+    }
+  } catch {}
+  // a run may make only 50 requests in all: at most 15 single lookups
+  // (and a different 15 each time, so a long list still gets looked at)
+  let singles = 0;
+  const start = (Math.floor(Date.now() / 300e3) * 15) % list.length;
+  for (const w of [...list.slice(start), ...list.slice(0, start)]) {
+    if (fresh[key(w)] || singles >= 15) continue;
+    singles++;
+    fresh[key(w)] = await oneItem(w).catch(() => null);
+  }
+  const money = (p) => (p == null ? "" : p === 0 ? T("бесплатно", "free") : `${p} R$`);
+  for (const w of list) {
+    const n = fresh[key(w)];
+    if (!n) continue;
+    const old = state.w[key(w)];
+    const b = best(n);
+    let told = old ? old.t : false;
+    let card = null;
+    if (old) {
+      if (w.target != null && b != null && b <= w.target) {
+        if (!told) {
+          told = true;
+          card = { title: T(`По твоей цене: ${w.name}`, `At your price: ${w.name}`), description: T(`Сейчас **${money(b)}**`, `Now **${money(b)}**`) };
+        }
+      } else {
+        told = false;
+        if (old.p == null && n.price != null && old.b == null) card = { title: T(`Снова в продаже: ${w.name}`, `On sale again: ${w.name}`), description: T(`Цена **${money(b)}**`, `Price **${money(b)}**`) };
+        else if (w.target == null && !n.limited && old.p != null && n.price != null && n.price < old.p)
+          card = { title: T(`Подешевела: ${w.name}`, `Cheaper: ${w.name}`), description: `~~${old.p} R$~~ → **${money(b)}**` };
+      }
+    }
+    if (card) {
+      out.push({
+        author: { name: T("Желаемое", "Wishlist") },
+        ...card,
+        url: w.kind === "Bundle" ? `https://www.roblox.com/bundles/${w.id}` : `https://www.roblox.com/catalog/${w.id}`,
+        color: STYLE.color,
+        thumbnail: w.icon ? { url: w.icon } : undefined,
+        footer: footer(),
+        timestamp: new Date().toISOString(),
+      });
+    }
+    const next = { p: n.price, b, t: told };
+    if (!old || old.p !== next.p || old.b !== next.b || old.t !== next.t) state.w[key(w)] = next;
+  }
+  // items taken off the list
+  for (const k of Object.keys(state.w)) if (!list.some((w) => key(w) === k)) delete state.w[k];
+}
+
 // ---------- Discord ----------
 
-async function post(webhook, embeds) {
+async function post(webhook, items) {
   if (!webhook) return;
-  for (let i = 0; i < embeds.length; i += 10) {
-    await fetch(webhook, {
+  const who = () => ({ username: "AniBlox", avatar_url: STYLE.logo || undefined });
+  const send = (body, components) =>
+    fetch(webhook + (components ? (webhook.includes("?") ? "&" : "?") + "with_components=true" : ""), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: "AniBlox", embeds: embeds.slice(i, i + 10) }),
+      body: JSON.stringify({ ...who(), ...body }),
     });
+  const plain = [];
+  let buttons = 0;
+  for (const it of items) {
+    if (!it.embed) {
+      plain.push(it);
+      continue;
+    }
+    // a button needs a message of its own; a run may only make 50 requests, so at most 4
+    const inline = { ...it.embed, description: [it.embed.description, `[${it.button.label} →](${it.button.url})`].filter(Boolean).join("\n") };
+    if (buttons >= 4) {
+      plain.push(inline);
+      continue;
+    }
+    buttons++;
+    const r = await send({ embeds: [it.embed], components: [{ type: 1, components: [{ type: 2, style: 5, label: it.button.label, url: it.button.url }] }] }, true).catch(() => null);
+    if (!r || !r.ok) plain.push(inline);
   }
+  for (let i = 0; i < plain.length; i += 10) await send({ embeds: plain.slice(i, i + 10) }, false);
 }
 
 // ---------- crypto ----------

@@ -1,4 +1,7 @@
 mod activity;
+mod jumplist;
+mod dragout;
+mod shots;
 mod auth;
 mod backup;
 mod deploy;
@@ -18,6 +21,7 @@ mod servers;
 mod people;
 mod avatar;
 mod hooks;
+mod wishlist;
 mod net;
 mod settings;
 mod shell;
@@ -43,6 +47,15 @@ pub fn run() {
             None if args.iter().any(|a| a == "--roblox") => launch::start(app, None, true),
             None => ui::open_main(app),
         }))
+        // the launcher window opens where it was left, at the size it had (the small windows don't)
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(
+                    tauri_plugin_window_state::StateFlags::SIZE | tauri_plugin_window_state::StateFlags::POSITION | tauri_plugin_window_state::StateFlags::MAXIMIZED,
+                )
+                .with_denylist(&["splash", "notify", "update"])
+                .build(),
+        )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
@@ -56,7 +69,7 @@ pub fn run() {
             app.manage(launch::LaunchHub::default());
             app.manage(activity::ActivityHub::default());
             app.manage(notify::NotifyHub::default());
-            if handle_links {
+            if handle_links && crate::util::real_install() {
                 let _ = protocol::register();
             }
             protocol::guard(app.handle());
@@ -73,6 +86,9 @@ pub fn run() {
             }
             notify::start(app.handle());
             hooks::start(app.handle());
+            wishlist::start(app.handle());
+            jumplist::refresh(app.handle());
+            shots::start(app.handle());
             studio::start(app.handle());
             hotkeys::reload(app.handle());
             system::check_on_start(app.handle());
@@ -100,6 +116,8 @@ pub fn run() {
             ui::open_launcher,
             mods::mods_info,
             mods::mods_import,
+            mods::mods_import_png,
+            mods::mods_read_image,
             mods::open_mods_folder,
             multi::set_multi_instance,
             activity::activity_state,
@@ -112,9 +130,11 @@ pub fn run() {
             auth::remove_account,
             games::search_games,
             shell::create_shortcut,
+            shell::drag_out_game,
             rsettings::roblox_settings_get,
             rsettings::roblox_settings_set,
             system::check_app_update,
+            system::release_notes,
             system::install_app_update,
             system::app_update_found,
             ui::open_update_window,
@@ -124,6 +144,15 @@ pub fn run() {
             notify::notify_next,
             notify::notify_join,
             notify::notify_test,
+            notify::notes_list,
+            shots::shots_list,
+            shots::shots_folder,
+            shots::shots_reveal,
+            shots::shots_delete,
+            shots::shots_restore,
+            shots::shots_drag,
+            notify::notes_seen,
+            notify::notes_clear,
             hotkeys::set_hotkeys,
             backup::backup_export,
             backup::backup_import,
@@ -158,6 +187,18 @@ pub fn run() {
             hooks::cloud_connect,
             hooks::cloud_disconnect,
             hooks::cloud_set_signin,
+            hooks::hooks_color,
+            mods::mods_emoji,
+            mods::mods_reset,
+            mods::mods_sound,
+            shortcuts::shortcut_icon_set,
+            shortcuts::shortcut_icon_get,
+            wishlist::catalog_search,
+            wishlist::wish_get,
+            wishlist::wish_add,
+            wishlist::wish_remove,
+            wishlist::wish_target,
+            wishlist::wish_refresh,
             games::game_thumbnail,
             net::net_check,
             net::net_open_settings,

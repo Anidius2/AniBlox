@@ -80,7 +80,9 @@ mod imp {
         let title = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
         let mut r = RECT::default();
         let _ = GetWindowRect(hwnd, &mut r);
-        title.starts_with("Roblox") && (r.right - r.left) > 300 && (r.bottom - r.top) > 200
+        // a minimized window reports a tiny size off screen: it is still the game, just minimized
+        let minimized = windows::Win32::UI::WindowsAndMessaging::IsIconic(hwnd).as_bool();
+        title.starts_with("Roblox") && (minimized || ((r.right - r.left) > 300 && (r.bottom - r.top) > 200))
     }
 
     struct Titles {
@@ -176,4 +178,74 @@ pub use imp::{allow_foreground, bring_to_front, has_game_window, pids_of, roblox
 
 pub fn roblox_running() -> bool {
     !roblox_pids().is_empty()
+}
+
+/// Roblox shows a game window right now (not just sitting in the tray).
+pub fn roblox_playing() -> bool {
+    roblox_pids().into_iter().any(has_game_window)
+}
+
+/// Ends one Roblox process (like "End task").
+/// Pids AniBlox closed itself (Roblox left in the tray): their exit isn't a crash.
+static ENDED: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+pub fn ended_by_us(pid: u32) -> bool {
+    ENDED.lock().map(|l| l.contains(&pid)).unwrap_or(false)
+}
+
+/// A handle kept on a running Roblox, to learn how it ended (its exit code) once it's gone.
+pub struct Watched(isize);
+
+impl Watched {
+    pub fn open(pid: u32) -> Option<Self> {
+        #[cfg(windows)]
+        unsafe {
+            use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+            return OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok().map(|h| Watched(h.0 as isize));
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = pid;
+            None
+        }
+    }
+
+    /// The exit code, once the process has ended (None while it runs).
+    pub fn exit_code(&self) -> Option<u32> {
+        #[cfg(windows)]
+        unsafe {
+            use windows::Win32::Foundation::HANDLE;
+            use windows::Win32::System::Threading::GetExitCodeProcess;
+            let mut code = 0u32;
+            GetExitCodeProcess(HANDLE(self.0 as *mut core::ffi::c_void), &mut code).ok()?;
+            // 259 = STILL_ACTIVE
+            return (code != 259).then_some(code);
+        }
+        #[cfg(not(windows))]
+        None
+    }
+}
+
+impl Drop for Watched {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        unsafe {
+            let _ = windows::Win32::Foundation::CloseHandle(windows::Win32::Foundation::HANDLE(self.0 as *mut core::ffi::c_void));
+        }
+    }
+}
+
+pub fn end(pid: u32) {
+    if let Ok(mut l) = ENDED.lock() {
+        l.push(pid);
+        if l.len() > 50 {
+            l.remove(0);
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("taskkill").args(["/F", "/PID", &pid.to_string()]).creation_flags(0x0800_0000).status();
+    }
+    #[cfg(not(windows))]
+    let _ = pid;
 }

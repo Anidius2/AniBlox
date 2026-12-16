@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { api, type GameInfo, type LaunchState, type Phase } from "./api";
+import { api, errText, type GameInfo, type LaunchState, type Phase } from "./api";
 import { phaseText, useStore } from "./store";
 import { Blocks, Brandmark } from "./components/Blocks";
 
@@ -57,7 +57,7 @@ export function Splash({ demo }: { demo: boolean }) {
           {err ? (
             <>
               <h2>{t("phase.error")}</h2>
-              <p className="splash__err">{state.error}</p>
+              <p className="splash__err">{errText(state.error)}</p>
             </>
           ) : (
             <>

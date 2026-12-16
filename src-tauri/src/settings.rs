@@ -44,6 +44,9 @@ pub struct Settings {
     pub custom_theme: CustomTheme,
     /// the window's X hides AniBlox to the tray instead of quitting
     pub close_to_tray: bool,
+    /// Roblox left in the tray after its game window closed is closed for good
+    #[serde(default = "yes")]
+    pub close_roblox_fully: bool,
     /// start with Windows, straight into the tray
     pub autostart: bool,
     pub notify: NotifySettings,
@@ -81,6 +84,7 @@ impl Default for Settings {
             update_repo: String::new(),
             custom_theme: CustomTheme::default(),
             close_to_tray: true,
+            close_roblox_fully: true,
             autostart: false,
             notify: NotifySettings::default(),
             hotkeys: crate::hotkeys::defaults(),
@@ -104,11 +108,13 @@ pub struct ModSettings {
     pub font: String,
     /// shift-lock cursor: default | ring | plus | custom
     pub shift_lock: String,
+    /// chat emoji style: default | one of mods::EMOJI | custom
+    pub emoji: String,
 }
 
 impl Default for ModSettings {
     fn default() -> Self {
-        Self { death_sound: "default".into(), cursor: "default".into(), font: "default".into(), shift_lock: "default".into() }
+        Self { death_sound: "default".into(), cursor: "default".into(), font: "default".into(), shift_lock: "default".into(), emoji: "default".into() }
     }
 }
 
@@ -270,4 +276,8 @@ fn system_is_ru() -> bool {
     }
     #[cfg(not(windows))]
     false
+}
+
+fn yes() -> bool {
+    true
 }

@@ -5,6 +5,8 @@ import { Icon } from "../components/Icon";
 import { useStore } from "../store";
 import { usePresence } from "../presence";
 import { sfx } from "../sfx";
+import { useWishes, toggleWish, isWished, priceText, bestPrice, setWishes, restoreWish } from "../wishlist";
+import type { CatItem, Wish } from "../api";
 
 /** Asset types: id → label. "multi" ones stack (hats, layered clothing), the rest take one slot. */
 const CATS: { id: number; ru: string; en: string; multi?: boolean; rnd?: boolean }[] = [
@@ -64,7 +66,7 @@ const SCALES: { key: string; ru: string; en: string; min: number; max: number; s
   { key: "bodyType", ru: "Тип тела", en: "Body type", min: 0, max: 1, step: 0.05 },
 ];
 
-type Tab = "items" | "body" | "looks";
+type Tab = "items" | "body" | "looks" | "shop";
 
 /** The avatar editor: Roblox's own options plus undo, unlimited saved looks, a look per game,
  *  random looks with locks, and dressing like a friend. */
@@ -251,10 +253,10 @@ function Editor({ open }: { open: NonNullable<ReturnType<typeof useStore>["avata
       <div className="av__side">
         <div className="av__head">
           <div className="av__tabs" role="tablist">
-            {([["items", L("Вещи", "Items")], ["body", L("Тело", "Body")], ["looks", L("Образы", "Looks")]] as [Tab, string][]).map(([k, label]) => (
+            {([["items", L("Вещи", "Items")], ["body", L("Тело", "Body")], ["looks", L("Образы", "Looks")], ["shop", L("Каталог", "Catalog")]] as [Tab, string][]).map(([k, label]) => (
               <button key={k} role="tab" aria-selected={tab === k} className={`av__tab ${tab === k ? "av__tab--on" : ""}`} onClick={() => { sfx.tab(); setTab(k); }}>{label}</button>
             ))}
-            <span className="av__tabline" style={{ ["--n" as string]: ["items", "body", "looks"].indexOf(tab) }} />
+            <span className="av__tabline" style={{ ["--n" as string]: ["items", "body", "looks", "shop"].indexOf(tab) }} />
           </div>
           <button className="btn btn--ghost btn--icon" onClick={closeAvatar} aria-label={L("Закрыть", "Close")}><Icon name="close" size={18} /></button>
         </div>
@@ -275,6 +277,7 @@ function Editor({ open }: { open: NonNullable<ReturnType<typeof useStore>["avata
         <div className="av__body" key={tab}>
           {tab === "items" && <Items worn={worn} look={look} load={items} onToggle={toggle} locks={locks}
             onLock={(id) => setLocks((l) => (l.includes(id) ? l.filter((x) => x !== id) : [...l, id]))} />}
+          {tab === "shop" && <Shop />}
           {tab === "body" && look && <Body look={look} onChange={(l, what) => void apply(l, worn, { assets: true, ...what })} />}
           {tab === "looks" && (
             <Looks wardrobe={wardrobe} forGame={open.forGame ?? null}
@@ -537,7 +540,8 @@ function LikeFriend({ who, look, worn, onWear }: {
   who: { id: number; name: string }; look: Look; worn: Worn[];
   onWear: (l: Look, w: Worn[], what: Partial<Record<"assets" | "body" | "scales" | "type", boolean>>) => void;
 }) {
-  const { L, fail } = useStore();
+  const { L, fail, openMenu, toast, remember } = useStore();
+  const wishes = useWishes();
   const [their, setTheir] = useState<{ look: Look; worn: Worn[] } | null>(null);
   const [owned, setOwned] = useState<Set<number> | null>(null);
   useEffect(() => {
@@ -571,12 +575,171 @@ function LikeFriend({ who, look, worn, onWear }: {
         <div className="av__missing">
           <span className="muted small">{L("Нет у тебя:", "You don't have:")}</span>
           {missing.map((m) => (
-            <button key={m.id} className="chipbtn" title={m.name} onClick={() => void openUrl(`https://www.roblox.com/catalog/${m.id}`).catch(fail)}>
+            <button key={m.id} className={`chipbtn ${isWished(wishes, m) ? "chipbtn--wish" : ""}`} title={m.name} onClick={() => void openUrl(`https://www.roblox.com/catalog/${m.id}`).catch(fail)}
+              onContextMenu={(e) => openMenu(e, [{
+                label: isWished(wishes, m) ? L("Убрать из желаемого", "Remove from wishlist") : L("В желаемое", "Add to wishlist"), icon: "heart",
+                onClick: () => {
+                  const old = wishes?.find((w) => w.id === m.id && w.kind === "Asset");
+                  void toggleWish(m).then((on) => on
+                    ? toast(L(`«${m.name}» в желаемом`, `"${m.name}" is on your wishlist`), "ok")
+                    : remember(L(`«${m.name}» убрано из желаемого`, `"${m.name}" removed from wishlist`), () => restoreWish(old ?? { ...m, kind: "Asset" }), () => api.wishRemove(m.id, "Asset").then(setWishes))).catch(fail);
+                },
+              }])}>
               {m.icon && <img src={m.icon} alt="" draggable={false} />} <span className="ellipsis">{m.name}</span>
+              {isWished(wishes, m) && <Icon name="heart" size={12} />}
             </button>
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+/** Catalog search with ♡, and the wishlist: AniBlox watches prices and says when one drops. */
+function Shop() {
+  const { L, fail, openMenu, toast, remember } = useStore();
+  const wishes = useWishes();
+  const [view, setView] = useState<"find" | "wish">("find");
+  const [q, setQ] = useState("");
+  const [items, setItems] = useState<CatItem[] | null>(null);
+  const [next, setNext] = useState("");
+  const [more, setMore] = useState(false);
+  const asked = useRef("");
+  const search = useCallback((text: string) => {
+    asked.current = text;
+    setItems(null);
+    api.catalogSearch(text, "").then((p) => {
+      if (asked.current !== text) return;
+      setItems(p.items);
+      setNext(p.next);
+    }).catch((e) => { setItems([]); fail(e); });
+  }, [fail]);
+  // something to look at straight away: what's popular now
+  useEffect(() => search(""), [search]);
+  const loadMore = () => {
+    setMore(true);
+    api.catalogSearch(asked.current, next).then((p) => {
+      setItems((x) => [...(x ?? []), ...p.items.filter((n) => !(x ?? []).some((o) => o.id === n.id && o.kind === n.kind))]);
+      setNext(p.next);
+    }).catch(fail).finally(() => setMore(false));
+  };
+  const heart = (it: CatItem) => {
+    sfx.tab();
+    const old = wishes?.find((w) => w.id === it.id && w.kind === (it.kind ?? "Asset"));
+    void toggleWish(it).then((on) => on
+      ? toast(L(`«${it.name}» в желаемом — скажу, когда подешевеет`, `"${it.name}" is on your wishlist — I'll tell you when it gets cheaper`), "ok")
+      : remember(L(`«${it.name}» убрано из желаемого`, `"${it.name}" removed from wishlist`), () => restoreWish(old ?? { ...it, kind: it.kind ?? "Asset" }), () => api.wishRemove(it.id, it.kind ?? "Asset").then(setWishes))).catch(fail);
+  };
+  const page = (it: { id: number; kind: string }) => `https://www.roblox.com/${it.kind === "Bundle" ? "bundles" : "catalog"}/${it.id}`;
+  const menu = (e: React.MouseEvent, it: CatItem) => openMenu(e, [
+    { label: isWished(wishes, it) ? L("Убрать из желаемого", "Remove from wishlist") : L("В желаемое", "Add to wishlist"), icon: "heart", onClick: () => heart(it) },
+    { label: L("Открыть на сайте", "Open on the website"), icon: "external", onClick: () => void openUrl(page(it)).catch(fail) },
+  ]);
+
+  return (
+    <div className="av__items shop">
+      <div className="seg shop__seg">
+        <button className={`seg__btn ${view === "find" ? "seg__btn--on" : ""}`} onClick={() => { sfx.tab(); setView("find"); }}><Icon name="search" size={14} /> {L("Поиск", "Search")}</button>
+        <button className={`seg__btn ${view === "wish" ? "seg__btn--on" : ""}`} onClick={() => { sfx.tab(); setView("wish"); }}>
+          <Icon name="heart" size={14} /> {L("Желаемое", "Wishlist")}{wishes?.length ? <span className="av__count">{wishes.length}</span> : null}
+        </button>
+      </div>
+
+      {view === "find" ? (
+        <>
+          <form className="row" onSubmit={(e) => { e.preventDefault(); search(q.trim()); }}>
+            <input className="input grow" value={q} onChange={(e) => setQ(e.target.value)} placeholder={L("Найти в каталоге Roblox", "Search the Roblox catalog")} spellCheck={false} />
+            <button className="btn" type="submit"><Icon name="search" size={15} /></button>
+          </form>
+          {!items && <div className="loading"><span /><span /><span /></div>}
+          {items && items.length === 0 && <p className="muted av__empty">{L("Ничего не нашлось", "Nothing found")}</p>}
+          <div className="av__gridItems" key={asked.current}>
+            {(items ?? []).map((it, i) => {
+              const on = isWished(wishes, it);
+              return (
+                <button key={it.kind + it.id} className={`avit shopit pop ${on ? "shopit--wish" : ""}`} style={{ ["--i" as string]: Math.min(i % 30, 20) }} title={it.name}
+                  onClick={() => heart(it)} onContextMenu={(e) => menu(e, it)}>
+                  <span className="avit__pic">{it.icon ? <img src={it.icon} alt="" draggable={false} /> : null}</span>
+                  <span className="avit__name ellipsis">{it.name}</span>
+                  <span className={`shopit__price ${it.price == null && it.resale == null ? "muted" : ""}`}>{priceText(L, it)}</span>
+                  <span className="shopit__heart"><Icon name="heart" size={14} /></span>
+                </button>
+              );
+            })}
+          </div>
+          {items && next && <button className="btn btn--ghost shop__more" disabled={more} onClick={loadMore}>{more ? L("Гружу…", "Loading…") : L("Показать ещё", "Show more")}</button>}
+        </>
+      ) : (
+        <WishList wishes={wishes} page={page} />
+      )}
+    </div>
+  );
+}
+
+function WishList({ wishes, page }: { wishes: Wish[] | null; page: (it: { id: number; kind: string }) => string }) {
+  const { L, fail, remember } = useStore();
+  const [busy, setBusy] = useState(false);
+  const refresh = () => {
+    setBusy(true);
+    api.wishRefresh().then(setWishes).catch(fail).finally(() => setBusy(false));
+  };
+  if (!wishes) return <div className="loading"><span /><span /><span /></div>;
+  if (!wishes.length) {
+    return (
+      <div className="shop__empty pop">
+        <Icon name="heart" size={30} />
+        <span className="strong">{L("Тут пока пусто", "Nothing here yet")}</span>
+        <span className="muted small">{L("Нажми ♡ на вещи в поиске или правой кнопкой на вещи друга. Я буду следить за ценой и скажу, когда она упадёт.", "Tap ♡ on an item in search, or right-click a friend's item. I'll watch the price and tell you when it drops.")}</span>
+      </div>
+    );
+  }
+  return (
+    <div className="wish">
+      <div className="wish__top">
+        <span className="muted small">{L("Проверяю цены каждые 5 минут", "Prices are checked every 5 minutes")}</span>
+        <button className="btn btn--ghost btn--small" disabled={busy} onClick={refresh}><Icon name="refresh" size={14} /> {busy ? L("Проверяю…", "Checking…") : L("Проверить", "Check now")}</button>
+      </div>
+      {wishes.map((w, i) => <WishRow key={w.kind + w.id} w={w} i={i} page={page(w)} onRemove={() => {
+        sfx.tab();
+        api.wishRemove(w.id, w.kind).then((x) => { setWishes(x); remember(L(`«${w.name}» убрано из желаемого`, `"${w.name}" removed from wishlist`), () => restoreWish(w), () => api.wishRemove(w.id, w.kind).then(setWishes)); }).catch(fail);
+      }} />)}
+    </div>
+  );
+}
+
+function WishRow({ w, i, page, onRemove }: { w: Wish; i: number; page: string; onRemove: () => void }) {
+  const { L, fail } = useStore();
+  const [target, setTarget] = useState(w.target == null ? "" : String(w.target));
+  useEffect(() => setTarget(w.target == null ? "" : String(w.target)), [w.target]);
+  const now = bestPrice(w);
+  const cheaper = now != null && w.addedPrice != null && now < w.addedPrice;
+  const hit = w.target != null && now != null && now <= w.target;
+  const saveTarget = () => {
+    const t = target.trim() === "" ? null : Math.max(0, Math.floor(Number(target)));
+    if (t === w.target || (t != null && Number.isNaN(t))) return;
+    api.wishTarget(w.id, w.kind, t).then(setWishes).catch(fail);
+  };
+  return (
+    <div className={`wish__row pop ${hit ? "wish__row--hit" : ""}`} style={{ ["--i" as string]: Math.min(i, 20) }}>
+      <button className="wish__pic" onClick={() => void openUrl(page).catch(fail)} title={L("Открыть на сайте", "Open on the website")}>
+        {w.icon ? <img src={w.icon} alt="" draggable={false} /> : <Icon name="tag" size={20} />}
+      </button>
+      <div className="wish__info">
+        <span className="strong ellipsis">{w.name}</span>
+        <span className="wish__price">
+          <span className={cheaper || hit ? "wish__now--down" : w.price == null && w.resale == null ? "muted" : ""}>{priceText(L, w)}</span>
+          {cheaper && <span className="muted small wish__was">{w.addedPrice!.toLocaleString("ru-RU")} R$</span>}
+          {w.limited && <span className="wish__ltd">{L("лимитка", "limited")}</span>}
+        </span>
+      </div>
+      <label className="wish__target" title={L("Сообщить, когда будет стоить столько или меньше", "Tell me when it costs this much or less")}>
+        <span className="muted small">≤</span>
+        <input className="input" inputMode="numeric" value={target} placeholder={L("любая", "any")}
+          onChange={(e) => setTarget(e.target.value.replace(/[^0-9]/g, "").slice(0, 7))}
+          onBlur={saveTarget} onKeyDown={(e) => e.key === "Enter" && (e.currentTarget as HTMLInputElement).blur()} />
+        <span className="muted small">R$</span>
+      </label>
+      <button className="btn btn--ghost btn--icon" onClick={onRemove} aria-label={L("Убрать", "Remove")} title={L("Убрать из желаемого", "Remove from wishlist")}><Icon name="close" size={15} /></button>
     </div>
   );
 }

@@ -1,9 +1,15 @@
+import { useLiveHistory } from "../history";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, gameUrl, hopServer, playRandom, serverLink, type FavGame, type FriendInGame, type GameInfo, type HistoryEntry, type SearchHit, type Server, type ServerPlace } from "../api";
+import { grab, useDragState, useDropTarget } from "../drag";
+import { toggleSelect, useSelection } from "../selection";
+import { addedGames, addGame, folders, merge, pinnedAt, pinToHome, removeAdded, removeFromFolder, unpin } from "../library";
+import { FolderCard } from "./Folders";
+import { api, gameUrl, hopServer, playRandom, serverLink, type FavGame, type FriendInGame, type GameInfo, type HistoryEntry, type SearchHit, type Server, type ServerPlace, type Settings } from "../api";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { watchInDiscord, unwatchInDiscord, useWatched, isWatchedGame } from "./DiscordHooks";
 import { Icon } from "../components/Icon";
 import { useStore, type MenuItem } from "../store";
+import { sfx } from "../sfx";
 
 export interface RecentGame {
   placeId: number;
@@ -17,7 +23,7 @@ export interface RecentGame {
 }
 
 /** Play history grouped by game, most recent first; favourites always lead. */
-export function recentGames(h: HistoryEntry[], favs: FavGame[] = []): RecentGame[] {
+export function recentGames(h: HistoryEntry[], favs: FavGame[] = [], added: FavGame[] = []): RecentGame[] {
   // one card per game: a game can have several places (lobby, matches), and Roblox moving you
   // between them, or a launch from outside AniBlox, records a different place of the same game
   type Group = Omit<RecentGame, "places"> & { places: Map<number, number>; root: number };
@@ -49,14 +55,35 @@ export function recentGames(h: HistoryEntry[], favs: FavGame[] = []): RecentGame
   const ofFav = (f: FavGame) => list.find((g) => g.placeId === f.placeId || g.places?.includes(f.placeId));
   const pinned = favs.map((f) => ofFav(f) ?? { placeId: f.placeId, name: f.name, icon: f.icon, creator: "", last: 0, total: 0 });
   const pinnedIds = new Set(pinned.map((g) => g.placeId));
-  return [...pinned, ...list.filter((g) => !pinnedIds.has(g.placeId))];
+  // games dragged onto the Games page and not played yet: after the played ones
+  const extra = added
+    .filter((a) => !pinnedIds.has(a.placeId) && !ofFav(a))
+    .map((a) => ({ placeId: a.placeId, name: a.name, icon: a.icon, creator: "", last: 0, total: 0 }));
+  return [...pinned, ...list.filter((g) => !pinnedIds.has(g.placeId)), ...extra];
 }
+
+/** Whether a game (any of its places) is in the set: a folder may hold a different place of the same game. */
+export const anyOf = (ids: Set<number>, g: RecentGame) => ids.has(g.placeId) || !!g.places?.some((p) => ids.has(p));
 
 /** Right-click menu of a game: things used now and then. */
 export function useGameMenu() {
-  const { L, isFavorite, toggleFavorite, toast, fail, showGame, openGame, account, openAvatar } = useStore();
+  const { L, isFavorite, toggleFavorite, toast, fail, showGame, openGame, account, openAvatar, settings, update, remember } = useStore();
   const watched = useWatched();
+  const pinItem = (g: { placeId: number; name: string; icon: string }): MenuItem[] => {
+    if (!settings) return [];
+    const at = pinnedAt(settings, { game: g.placeId });
+    if (at >= 0) return [{ label: L("Открепить с главной", "Unpin from Home"), icon: "pin", onClick: () => void update(unpin(settings, at), { label: L(`«${g.name}» откреплена с главной`, `"${g.name}" unpinned from Home`) }) }];
+    return [{
+      label: L("Закрепить на главной", "Pin to Home"), icon: "pin",
+      onClick: () => {
+        const p = pinToHome(settings, { game: g });
+        if (!p) return toast(L("На главной нет свободного места — открепи что-нибудь", "No free place on Home: unpin something first"), "error");
+        void update(p, { label: L(`«${g.name}» на главной`, `"${g.name}" is on Home`) });
+      },
+    }];
+  };
   return (g: { placeId: number; name: string; icon: string; universeId?: number }): MenuItem[] => [
+    ...pinItem(g),
     ...(openGame === g.placeId ? [] : [{ label: L("Выбрать сервер", "Pick a server"), icon: "servers", onClick: () => showGame(g.placeId) } as MenuItem]),
     isFavorite(g.placeId)
       ? { label: L("Убрать из избранного", "Remove from favourites"), icon: "star", onClick: () => toggleFavorite(g) }
@@ -67,7 +94,7 @@ export function useGameMenu() {
           icon: "discord",
           onClick: () =>
             void unwatchInDiscord({ game: g })
-              .then(() => toast(L(`Больше не слежу за «${g.name}»`, `Stopped watching "${g.name}"`), "ok"))
+              .then((undo) => remember(L(`Больше не слежу за «${g.name}»`, `Stopped watching "${g.name}"`), undo, () => unwatchInDiscord({ game: g })))
               .catch(fail),
         }
       : {
@@ -117,16 +144,16 @@ export function useFriends() {
 }
 
 export function FriendCard({ f, i = 0 }: { f: FriendInGame; i?: number }) {
-  const { L, fail, settings, update, openMenu, toast, openPeople } = useStore();
+  const { L, fail, settings, update, openMenu, openPeople } = useStore();
   const canJoin = f.placeId > 0 && !!f.jobId;
   // random picks skip friends' servers; marked friends are the exception
   const allowed = !!settings?.joinFriends?.includes(f.id);
   const name = f.displayName || f.name;
   const toggle = () => {
     const list = settings?.joinFriends ?? [];
-    void update({ joinFriends: allowed ? list.filter((id) => id !== f.id) : [...list, f.id] }).then(() =>
-      toast(allowed ? L(`Случайный сервер больше не закинет к ${name}`, `Random picks won't put you with ${name}`) : L(`Случайный сервер может закинуть к ${name}`, `Random picks may put you with ${name}`), "ok"),
-    );
+    void update({ joinFriends: allowed ? list.filter((id) => id !== f.id) : [...list, f.id] }, {
+      label: allowed ? L(`Случайный сервер больше не закинет к ${name}`, `Random picks won't put you with ${name}`) : L(`Случайный сервер может закинуть к ${name}`, `Random picks may put you with ${name}`),
+    });
   };
   return (
     <div className={`friend pop hover-sfx ${allowed ? "friend--allowed" : ""}`} style={{ ["--i" as string]: i }} role="button" tabIndex={0}
@@ -150,15 +177,32 @@ export function FriendCard({ f, i = 0 }: { f: FriendInGame; i?: number }) {
   );
 }
 
-export function GameCard({ g, i = 0, onGrab }: { g: RecentGame; i?: number; onGrab?: (e: React.PointerEvent, g: RecentGame) => void }) {
+export function GameCard({ g, i = 0, from, extraMenu, drop, pinned }: {
+  g: RecentGame; i?: number; from?: string;
+  extraMenu?: MenuItem[];
+  /** drop target key: another game held over this one makes a folder */
+  drop?: string;
+  pinned?: boolean;
+}) {
   const { showGame, openMenu, isFavorite } = useStore();
   const menu = useGameMenu();
+  const d = useDragState();
+  const picked = useSelection();
+  const sel = picked.has(g.placeId);
   return (
-    <div className="gcard pop hover-sfx" style={{ ["--i" as string]: i }} onClick={() => showGame(g.placeId)} role="button" tabIndex={0}
-      onPointerDown={onGrab && ((e) => onGrab(e, g))}
+    <div className={`gcard pop hover-sfx ${sel ? "gcard--sel" : ""} ${drop && d?.over === drop ? (d.merge ? "gcard--merge" : "gcard--over") : ""}`} style={{ ["--i" as string]: i }}
+      // Ctrl+click picks the game (several can be dragged or handled at once); a plain click opens it
+      onClick={(e) => { if (e.ctrlKey || e.metaKey) { e.stopPropagation(); toggleSelect(g); sfx.tab(); } else showGame(g.placeId); }}
+      role="button" tabIndex={0} data-drop={drop}
+      onPointerDown={(e) => {
+        if (e.ctrlKey || e.metaKey) return;
+        const more = sel ? [...picked.values()].filter((x) => x.placeId !== g.placeId) : undefined;
+        grab(e, { kind: "game", game: { placeId: g.placeId, name: g.name, icon: g.icon }, from, more: more?.length ? more : undefined });
+      }}
       onDragStart={(e) => e.preventDefault()}
-      onContextMenu={(e) => openMenu(e, menu(g))}>
+      onContextMenu={(e) => openMenu(e, [...(extraMenu ?? []), ...menu(g)])}>
       {isFavorite(g.placeId) && <span className="gcard__fav"><Icon name="star" size={13} /></span>}
+      {pinned && <span className="gcard__pin" title="📌"><Icon name="pin" size={12} /></span>}
       <div className="gcard__art">{g.icon ? <img src={g.icon} alt="" draggable={false} /> : <Icon name="games" size={28} />}</div>
       <span className="gcard__name ellipsis">{g.name}</span>
       <CardButtons placeId={g.placeId} />
@@ -166,15 +210,76 @@ export function GameCard({ g, i = 0, onGrab }: { g: RecentGame; i?: number; onGr
   );
 }
 
+/** A recent game on the Games page: another game dropped on it makes a folder of the two. */
+function RecentCard({ g, i }: { g: RecentGame; i: number }) {
+  const { L, settings, update } = useStore();
+  const key = `g:${g.placeId}`;
+  useDropTarget(key, {
+    accepts: (it) => it.kind === "game" && it.game.placeId !== g.placeId,
+    // hold the game over this one: both wobble, and letting go makes a folder
+    merges: true,
+    onlyMerge: true,
+    onDrop: (it, isMerge) => {
+      if (!settings || !isMerge) return;
+      const p = merge(settings, { game: { placeId: g.placeId, name: g.name, icon: g.icon } }, it, L);
+      if (!p.folders) return;
+      sfx.play();
+      void update({ folders: p.folders }, { label: L("Папка готова — она наверху", "Folder made — it's at the top") });
+    },
+  });
+  // added by hand and not played yet: it can be taken off the list again
+  const added = !!settings && g.last === 0 && addedGames(settings).some((x) => x.placeId === g.placeId);
+  const extra = added ? [{ label: L("Убрать из «Игр»", "Remove from Games"), icon: "close", onClick: () => settings && void update(removeAdded(settings, g.placeId) as Partial<Settings>, { label: L(`«${g.name}» убрана из «Игр»`, `"${g.name}" removed from Games`) }) }] : undefined;
+  return <GameCard g={g} i={i} drop={key} extraMenu={extra} />;
+}
+
+let pendingFind: string | null = null;
+/** Searches Roblox on the Games page (from the quick search). */
+export function searchGamesFor(q: string) {
+  pendingFind = q;
+  window.dispatchEvent(new CustomEvent("aniblox:find", { detail: q }));
+}
+
 export function Games() {
-  const { openGame, showGame, L, account, settings } = useStore();
-  const [history, setHistory] = useState<HistoryEntry[]>([]);
-  const [find, setFind] = useState("");
+  const { openGame, showGame, L, account, settings, update } = useStore();
+  const shownIds = useRef<Set<number>>(new Set());
+  // a game carried out of a folder (or off Home) and dropped anywhere on this page comes out of it
+  const drag = useDragState();
+  // any game dropped anywhere on this page (out of a folder, off Home, from search) is listed here
+  // from then on, even before it's played; out of a folder or off Home it moves, not copies
+  useDropTarget("games-page", {
+    accepts: (it) => it.kind === "game" && (!!it.from?.startsWith("folder:") || !!it.from?.startsWith("slot:") || !shownIds.current.has(it.game.placeId)),
+    onDrop: (it) => {
+      if (!settings || it.kind !== "game") return;
+      sfx.play();
+      const all = [it.game, ...(it.more ?? [])];
+      // each step works on the result of the one before (the patches touch the same lists)
+      let cur = settings;
+      let patch: Partial<Settings> = {};
+      const apply = (p: Partial<Settings>) => { patch = { ...patch, ...p }; cur = { ...cur, ...p }; };
+      if (it.from?.startsWith("folder:")) for (const g of all) apply(removeFromFolder(cur, it.from.slice(7), g.placeId) as Partial<Settings>);
+      if (it.from?.startsWith("slot:")) apply(unpin(cur, Number(it.from.slice(5))) as Partial<Settings>);
+      for (const g of all) if (!shownIds.current.has(g.placeId)) apply(addGame(cur, g) as Partial<Settings>);
+      const what = all.length > 1 ? L(`${all.length} игр`, `${all.length} games`) : `«${it.game.name}»`;
+      void update(patch, { label: it.from?.startsWith("folder:") ? L(`${what}: из папки в «Игры»`, `${what}: out of the folder`) : L(`${what} в «Играх»`, `${what} in Games`) });
+    },
+  });
+  // the game being played is in "recent" from the moment you join
+  const { history } = useLiveHistory();
+  const [find, setFind] = useState(() => { const q = pendingFind ?? ""; pendingFind = null; return q; });
+  useEffect(() => {
+    const on = (e: Event) => { setFind((e as CustomEvent<string>).detail); pendingFind = null; };
+    window.addEventListener("aniblox:find", on);
+    return () => window.removeEventListener("aniblox:find", on);
+  }, []);
   const [hits, setHits] = useState<SearchHit[] | null>(null);
   const [searching, setSearching] = useState(false);
   const friends = useFriends();
-  useEffect(() => void api.history().then(setHistory).catch(() => {}), []);
-  const games = useMemo(() => recentGames(history, settings?.favorites ?? []), [history, settings?.favorites]);
+  const games = useMemo(() => recentGames(history, settings?.favorites ?? [], addedGames(settings)), [history, settings]);
+  const fs = folders(settings);
+  const inFolders = new Set(fs.flatMap((f) => f.games.map((g) => g.placeId)));
+  const loose = games.filter((g) => !anyOf(inFolders, g));
+  shownIds.current = new Set(loose.flatMap((g) => [g.placeId, ...(g.places ?? [])]));
 
   // typing a name searches Roblox (after a short pause); a link or an id opens that game
   useEffect(() => {
@@ -197,8 +302,9 @@ export function Games() {
     showGame(id);
   };
 
+  const outOver = drag?.over === "games-page";
   return (
-    <div className="page">
+    <div className={`page ${drag && drag.item.kind === "game" && drag.item.from?.startsWith("folder:") && !drag.end ? "page--takes" : ""} ${outOver ? "page--takes-over" : ""}`} data-drop="games-page">
       <div className="headline headline--row">
         <h1>{L("Игры", "Games")}</h1>
         <form className="search" onSubmit={(e) => { e.preventDefault(); open(); }}>
@@ -220,6 +326,13 @@ export function Games() {
         </section>
       )}
 
+      {hits === null && fs.length > 0 && (
+        <section>
+          <h2 className="section-title">{L("Папки", "Folders")}</h2>
+          <div className="ggrid">{fs.map((f, i) => <FolderCard key={f.id} f={f} i={i} />)}</div>
+        </section>
+      )}
+
       {hits === null && account && friends.length > 0 && (
         <section>
           <h2 className="section-title">{L("Друзья в игре", "Friends playing")}</h2>
@@ -232,7 +345,7 @@ export function Games() {
         {games.length === 0 ? (
           <p className="empty">{L("Сыграй во что-нибудь через AniBlox — игры появятся здесь.", "Play something through AniBlox and it shows up here.")}</p>
         ) : (
-          <div className="ggrid">{games.map((g, i) => <GameCard key={g.placeId} g={g} i={i} />)}</div>
+          <div className="ggrid">{loose.map((g, i) => <RecentCard key={g.placeId} g={g} i={i} />)}</div>
         )}
       </section>}
     </div>
@@ -315,8 +428,10 @@ function HitCard({ h, i }: { h: SearchHit; i: number }) {
   const menu = useGameMenu();
   return (
     <div className="gcard pop hover-sfx" style={{ ["--i" as string]: Math.min(i, 14) }} onClick={() => showGame(h.placeId)} role="button" tabIndex={0}
+      onPointerDown={(e) => grab(e, { kind: "game", game: { placeId: h.placeId, name: h.name, icon: h.icon } })}
+      onDragStart={(e) => e.preventDefault()}
       onContextMenu={(e) => openMenu(e, menu({ placeId: h.placeId, name: h.name, icon: h.icon, universeId: h.universeId }))}>
-      <div className="gcard__art">{h.icon ? <img src={h.icon} alt="" /> : <Icon name="games" size={28} />}</div>
+      <div className="gcard__art">{h.icon ? <img src={h.icon} alt="" draggable={false} /> : <Icon name="games" size={28} />}</div>
       <span className="gcard__name ellipsis">{h.name}</span>
       <span className="gcard__meta"><span className="live-dot" /> {short(h.players)} · 👍 {h.rating}%</span>
       <CardButtons placeId={h.placeId} />

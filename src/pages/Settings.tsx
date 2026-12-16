@@ -7,11 +7,26 @@ import { themes } from "../themes";
 import { DiscordHooks } from "./DiscordHooks";
 import { Hotkeys, NetCheck, Notifications, Pictures, RobloxGraphics, ThemeEditor, Toggle, Updates } from "./SettingsParts";
 
+export type SettingsTab = "look" | "graphics" | "roblox" | "notify" | "discord" | "keys" | "cache" | "net" | "updates" | "about";
+let pendingTab: SettingsTab | null = null;
+/** Opens a section of the settings (the page may not be open yet: it picks it up when it mounts). */
+export function openSettingsTab(tab: SettingsTab) {
+  pendingTab = tab;
+  window.dispatchEvent(new CustomEvent("aniblox:settings-tab", { detail: tab }));
+}
+
 export function SettingsPage() {
-  const { t, L, settings, update, status, refreshStatus, fail, toast, confirm, lang, launch } = useStore();
+  const { t, L, settings, update, status, refreshStatus, fail, toast, confirm, lang, launch, remember } = useStore();
   const [cache, setCache] = useState<CacheInfo | null>(null);
   const [moving, setMoving] = useState(false);
-  const [tab, setTab] = useState<"look" | "graphics" | "roblox" | "notify" | "discord" | "keys" | "cache" | "net" | "updates" | "about">("look");
+  const [tab, setTab] = useState<SettingsTab>(() => pendingTab ?? "look");
+  // the quick search (Ctrl+K) opens a section
+  useEffect(() => {
+    pendingTab = null;
+    const on = (e: Event) => { setTab((e as CustomEvent<SettingsTab>).detail); pendingTab = null; };
+    window.addEventListener("aniblox:settings-tab", on);
+    return () => window.removeEventListener("aniblox:settings-tab", on);
+  }, []);
 
   const loadCache = () => void api.cacheInfo().then(setCache).catch(() => {});
   useEffect(loadCache, []);
@@ -33,11 +48,13 @@ export function SettingsPage() {
     }
   };
 
-  const setLinks = async (on: boolean) => {
+  const setLinks = async (on: boolean, undoing = false) => {
     try {
       await api.setLinkHandler(on);
-      await update({ handleLinks: on });
+      await update({ handleLinks: on }, { silent: true });
       await refreshStatus();
+      // undo has to give the links back too, not only flip the switch
+      if (!undoing) remember(L(`Запуск Roblox через AniBlox: ${on ? "вкл" : "выкл"}`, `Run Roblox through AniBlox: ${on ? "on" : "off"}`), () => setLinks(!on, true), () => setLinks(on, true));
     } catch (e) {
       fail(e);
     }
@@ -103,7 +120,7 @@ export function SettingsPage() {
       <div className="headline"><h1>{t("set.title")}</h1></div>
       <nav className="subtabs">
         {([["look", t("set.look")], ["graphics", L("Графика Roblox", "Roblox graphics")], ["roblox", t("set.roblox")], ["notify", L("Уведомления", "Notifications")], ["discord", "Discord"], ["keys", L("Клавиши", "Hotkeys")], ["cache", t("set.cache")], ["net", L("Сеть", "Network")], ["updates", L("Обновления", "Updates")], ["about", t("set.about")]] as const).map(([id, label]) => (
-          <button key={id} className={`subtab ${tab === id ? "subtab--on" : ""}`} onClick={() => setTab(id)}>{label}</button>
+          <button key={id} className={`subtab ${tab === id ? "subtab--on" : ""}`} onClick={(e) => { setTab(id); e.currentTarget.scrollIntoView({ inline: "nearest", block: "nearest", behavior: "smooth" }); }}>{label}</button>
         ))}
       </nav>
 
@@ -209,6 +226,14 @@ export function SettingsPage() {
             <span className="strong">{t("set.links")}</span>
           </div>
           <Toggle on={settings.handleLinks && !!status?.linksHandled} label={t("set.links")} onChange={(v) => void setLinks(v)} />
+        </div>
+
+        <div className="setting">
+          <div className="setting__text">
+            <span className="strong">{L("Закрывать Roblox полностью", "Close Roblox completely")}</span>
+            <span className="muted small">{L("Без иконки в трее после выхода из игры", "No tray icon left after leaving the game")}</span>
+          </div>
+          <Toggle on={settings.closeRobloxFully ?? true} label="close-roblox" onChange={(v) => void update({ closeRobloxFully: v })} />
         </div>
 
         <div className="setting">

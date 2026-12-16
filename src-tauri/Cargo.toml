@@ -1,6 +1,6 @@
 [package]
 name = "aniblox"
-version = "0.1.2"
+version = "0.1.3"
 description = "AniBlox — Roblox launcher by Anidius"
 authors = ["Anidius"]
 edition = "2021"
@@ -13,10 +13,11 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri = { version = "2", features = ["tray-icon", "image-png", "protocol-asset"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
+tauri-plugin-window-state = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # native-tls = the TLS built into Windows (schannel): smaller exe, nothing to compile in C
@@ -32,6 +33,8 @@ aes-gcm = "0.10"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
+# dragging a game out of the window drops a real shortcut file (OLE drag and drop)
+drag = "2"
 windows = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_System_Diagnostics_ToolHelp",
@@ -41,6 +44,9 @@ windows = { version = "0.61", features = [
   "Win32_Security_Cryptography",
   "Win32_NetworkManagement_IpHelper",
   "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
+  "Win32_UI_Shell_PropertiesSystem",
+  "Win32_Storage_EnhancedStorage",
   "Win32_System_Com",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_Media_Audio",
@@ -54,6 +60,7 @@ windows = { version = "0.61", features = [
   "Win32_NetworkManagement_Ndis",
   "Win32_Networking_WinSock",
   "Win32_Storage_FileSystem",
+  "Win32_Graphics_Gdi",
 ] }
 
 [profile.release]

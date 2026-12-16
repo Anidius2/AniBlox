@@ -43,12 +43,30 @@ impl LaunchHub {
             f(&mut s);
             s.clone()
         };
+        taskbar(app, &snap);
         let _ = app.emit("launch", snap);
     }
 
     /// The process must stay alive: a launch is running or Roblox is being watched.
     pub fn keep_alive(&self) -> bool {
         self.busy.load(Ordering::SeqCst) || self.watching.load(Ordering::SeqCst)
+    }
+}
+
+/// The launch on the taskbar icon too (like a download in Chrome): a filling bar while Roblox
+/// downloads, a moving one while it's busy otherwise, red on an error, gone when it's done.
+fn taskbar(app: &AppHandle, s: &LaunchState) {
+    use tauri::window::{ProgressBarState, ProgressBarStatus};
+    let (status, progress) = match (s.phase.as_str(), s.progress) {
+        ("error", _) => (ProgressBarStatus::Error, Some(100)),
+        ("done" | "idle", _) => (ProgressBarStatus::None, None),
+        (_, Some(p)) => (ProgressBarStatus::Normal, Some((p.clamp(0.0, 1.0) * 100.0) as u64)),
+        _ => (ProgressBarStatus::Indeterminate, None),
+    };
+    for label in ["splash", "main"] {
+        if let Some(w) = app.get_webview_window(label) {
+            let _ = w.set_progress_bar(ProgressBarState { status: Some(status), progress });
+        }
     }
 }
 
@@ -80,10 +98,16 @@ pub fn start(app: &AppHandle, link: Option<String>, splash: bool) {
                 ui::close(&app, "splash");
                 watch(&app, launched_at);
             }
-            Err(e) => hub.update(&app, |s| {
-                s.phase = "error".into();
-                s.error = Some(e);
-            }),
+            Err(e) => {
+                hub.update(&app, |s| {
+                    s.phase = "error".into();
+                    s.error = Some(e);
+                });
+                // the launcher stepped aside for the game: with no game it comes back
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.show();
+                }
+            }
         }
         hub.busy.store(false, Ordering::SeqCst);
         ui::exit_if_idle(&app);
@@ -94,7 +118,7 @@ async fn run(app: &AppHandle, link: Option<String>) -> Res<()> {
     let hub = app.state::<LaunchHub>();
     let settings = app.state::<SettingsStore>().get();
 
-    if settings.handle_links && !crate::protocol::is_registered() {
+    if settings.handle_links && crate::util::real_install() && !crate::protocol::is_registered() {
         // the stock installer takes the links back after its updates
         let _ = crate::protocol::register();
     }
@@ -237,9 +261,52 @@ fn watch(app: &AppHandle, since: u64) {
     std::thread::spawn(move || {
         // give Roblox a moment to appear in the process list
         std::thread::sleep(Duration::from_secs(3));
+        // Roblox hides in the tray when its window is closed; then it still holds its settings
+        // (fullscreen, graphics…) and looks "running". Closed should mean closed.
+        let mut seen: std::collections::HashMap<u32, (bool, u32)> = Default::default(); // pid → (had a window, checks without one)
+        // a handle on every Roblox, to tell a crash (an error exit code) from leaving the game
+        let mut handles: std::collections::HashMap<u32, procs::Watched> = Default::default();
+        let started = std::time::Instant::now();
+        let check_crashes = |handles: &mut std::collections::HashMap<u32, procs::Watched>, alive: &[u32]| {
+            let gone: Vec<u32> = handles.keys().copied().filter(|p| !alive.contains(p)).collect();
+            for pid in gone {
+                if let Some(h) = handles.remove(&pid) {
+                    if let Some(code) = h.exit_code() {
+                        if code != 0 && !procs::ended_by_us(pid) {
+                            crate::util::log(format!("Roblox {pid} ended with code {code:#x}: a crash"));
+                            crate::notify::crash(&app, code);
+                        }
+                    }
+                }
+            }
+        };
         while procs::roblox_running() {
+            let fully = app.state::<SettingsStore>().get().close_roblox_fully;
+            let pids = procs::roblox_pids();
+            seen.retain(|p, _| pids.contains(p));
+            check_crashes(&mut handles, &pids);
+            for pid in pids {
+                if !handles.contains_key(&pid) {
+                    if let Some(h) = procs::Watched::open(pid) {
+                        handles.insert(pid, h);
+                    }
+                }
+                let e = seen.entry(pid).or_insert((false, 0));
+                if procs::has_game_window(pid) {
+                    *e = (true, 0);
+                } else {
+                    e.1 += 1;
+                    // had a window and lost it (6 s), or never showed one long after the start
+                    let tray = (e.0 && e.1 >= 2) || (!e.0 && e.1 >= 20 && started.elapsed() > Duration::from_secs(60));
+                    if fully && tray {
+                        crate::util::log(format!("Roblox {pid} left in the tray: closing it"));
+                        procs::end(pid);
+                    }
+                }
+            }
             std::thread::sleep(Duration::from_secs(3));
         }
+        check_crashes(&mut handles, &[]);
         let hub = app.state::<LaunchHub>();
         hub.watching.store(false, Ordering::SeqCst);
         hub.update(&app, |s| *s = LaunchState { phase: "idle".into(), ..Default::default() });
@@ -270,7 +337,11 @@ pub async fn launch_roblox(app: AppHandle, link: Option<String>) -> Res<()> {
         Some(l) => Some(resolve_link(&l).await?),
         None => None,
     };
-    start(&app, link, false);
+    // the loading window shows the launch; the launcher steps aside into the tray
+    start(&app, link, true);
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.hide();
+    }
     Ok(())
 }
 

@@ -18,8 +18,12 @@ pub struct Status {
     pub channel: String,
     pub install_root: String,
     pub roblox_running: bool,
+    /// a game window is open (Roblox only in the tray doesn't count)
+    pub roblox_playing: bool,
     pub links_handled: bool,
     pub app_version: String,
+    /// this is the "AniBlox Test" build
+    pub test: bool,
 }
 
 #[tauri::command]
@@ -33,8 +37,10 @@ pub fn get_status(store: tauri::State<'_, SettingsStore>) -> Status {
         channel: s.channel(),
         install_root: s.install_root().to_string_lossy().into_owned(),
         roblox_running: procs::roblox_running(),
+        roblox_playing: procs::roblox_playing(),
         links_handled: protocol::is_registered(),
         app_version: env!("CARGO_PKG_VERSION").into(),
+        test: crate::util::TEST,
     }
 }
 
@@ -227,9 +233,71 @@ pub fn pick_installer(urls: &[String]) -> Option<String> {
 }
 
 /// The newest release if it's newer than this AniBlox; None when up to date or no repo is set.
+/// GitHub's API allows 60 requests an hour per address (shared by everyone behind the same
+/// provider address), so when it says "rate limit" the release is read from the website instead.
 #[tauri::command]
 pub async fn check_app_update(store: tauri::State<'_, SettingsStore>) -> Res<Option<AppUpdate>> {
     let Some(repo) = repo(&store) else { return Ok(None) };
+    // the test build is updated by its script, not from GitHub
+    if crate::util::TEST {
+        return Ok(None);
+    }
+    let (version, notes, urls, page) = match latest_api(&repo).await {
+        Ok(Some(r)) => r,
+        Ok(None) => return Ok(None),
+        Err(api_err) => match latest_web(&repo).await {
+            Ok(Some(r)) => r,
+            Ok(None) => return Ok(None),
+            Err(_) => return Err(api_err),
+        },
+    };
+    if version.is_empty() || !newer(&version, env!("CARGO_PKG_VERSION")) {
+        return Ok(None);
+    }
+    let u = AppUpdate { version, notes: notes.chars().take(4000).collect(), url: pick_installer(&urls).unwrap_or_default(), page };
+    remember_update(Some(u.clone()));
+    Ok(Some(u))
+}
+
+type Release = (String, String, Vec<String>, String);
+
+/// What's new in this version: the notes of its GitHub release (markdown), shown once after an update.
+#[tauri::command]
+pub async fn release_notes(store: tauri::State<'_, SettingsStore>, version: String) -> Res<Option<String>> {
+    let Some(repo) = repo(&store) else { return Ok(None) };
+    let tag = format!("v{}", version.trim_start_matches('v'));
+    let api = deploy::http()
+        .get(format!("https://api.github.com/repos/{repo}/releases/tags/{tag}"))
+        .header("Accept", "application/vnd.github+json")
+        .timeout(std::time::Duration::from_secs(10))
+        .send()
+        .await;
+    if let Ok(r) = api {
+        if r.status().is_success() {
+            if let Ok(v) = r.json::<serde_json::Value>().await {
+                return Ok(v["body"].as_str().map(String::from));
+            }
+        } else if r.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+    }
+    // the API is limited to 60 requests an hour: the releases feed has the same notes
+    let feed = deploy::http()
+        .get(format!("https://github.com/{repo}/releases.atom"))
+        .timeout(std::time::Duration::from_secs(10))
+        .send()
+        .await
+        .ctx("Нет связи с сервером обновлений")?
+        .text()
+        .await
+        .ctx("GitHub")?;
+    let entry = feed.split("<entry>").skip(1).find(|e| e.contains(&format!("/releases/tag/{tag}\"")) || e.contains(&format!("/releases/tag/{tag}<")));
+    let Some(entry) = entry else { return Ok(None) };
+    let content = regex::Regex::new(r"(?s)<content[^>]*>(.*?)</content>").unwrap().captures(entry).map(|c| c[1].to_string()).unwrap_or_default();
+    Ok(Some(html_to_markdown(&unescape(&content))))
+}
+
+async fn latest_api(repo: &str) -> Res<Option<Release>> {
     let resp = deploy::http()
         .get(format!("https://api.github.com/repos/{repo}/releases/latest"))
         .header("Accept", "application/vnd.github+json")
@@ -241,29 +309,76 @@ pub async fn check_app_update(store: tauri::State<'_, SettingsStore>) -> Res<Opt
     if resp.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
-    let v: serde_json::Value = resp
-        .error_for_status()
-        .ctx("Сервер обновлений не ответил")?
-        .json()
-        .await
-        .ctx("GitHub")?;
+    let v: serde_json::Value = resp.error_for_status().ctx("Сервер обновлений не ответил")?.json().await.ctx("GitHub")?;
     let version = v["tag_name"].as_str().unwrap_or("").trim_start_matches('v').to_string();
-    if version.is_empty() || !newer(&version, env!("CARGO_PKG_VERSION")) {
-        return Ok(None);
-    }
-    let urls: Vec<String> = v["assets"]
+    let urls = v["assets"]
         .as_array()
         .map(|a| a.iter().filter_map(|x| x["browser_download_url"].as_str().filter(|u| u.ends_with("-setup.exe")).map(String::from)).collect())
         .unwrap_or_default();
-    let url = pick_installer(&urls).unwrap_or_default();
-    let u = AppUpdate {
-        version,
-        notes: v["body"].as_str().unwrap_or("").chars().take(4000).collect(),
-        url,
-        page: v["html_url"].as_str().unwrap_or("").into(),
+    Ok(Some((version, v["body"].as_str().unwrap_or("").into(), urls, v["html_url"].as_str().unwrap_or("").into())))
+}
+
+/// The same from github.com pages, which have no such limit: the releases feed gives the
+/// newest tag and its notes, the release's asset list gives the installers.
+async fn latest_web(repo: &str) -> Res<Option<Release>> {
+    let get = |url: String| async move {
+        deploy::http()
+            .get(url)
+            .timeout(std::time::Duration::from_secs(10))
+            .send()
+            .await
+            .ctx("Нет связи с сервером обновлений")?
+            .error_for_status()
+            .ctx("Сервер обновлений не ответил")?
+            .text()
+            .await
+            .ctx("GitHub")
     };
-    remember_update(Some(u.clone()));
-    Ok(Some(u))
+    let feed = get(format!("https://github.com/{repo}/releases.atom")).await?;
+    // the first entry is the newest release
+    let Some(entry) = feed.split("<entry>").nth(1) else { return Ok(None) };
+    let tag = regex::Regex::new(r#"/releases/tag/([^"<]+)"#).unwrap().captures(entry).map(|c| c[1].to_string()).unwrap_or_default();
+    if tag.is_empty() {
+        return Ok(None);
+    }
+    let content = regex::Regex::new(r"(?s)<content[^>]*>(.*?)</content>").unwrap().captures(entry).map(|c| c[1].to_string()).unwrap_or_default();
+    let notes = html_to_markdown(&unescape(&content));
+    let assets = get(format!("https://github.com/{repo}/releases/expanded_assets/{tag}")).await.unwrap_or_default();
+    let urls = regex::Regex::new(r#"href="((?:https://github\.com)?/[^"]+/releases/download/[^"]+-setup\.exe)""#)
+        .unwrap()
+        .captures_iter(&assets)
+        .map(|c| if c[1].starts_with('/') { format!("https://github.com{}", &c[1]) } else { c[1].to_string() })
+        .collect();
+    Ok(Some((tag.trim_start_matches('v').to_string(), notes, urls, format!("https://github.com/{repo}/releases/tag/{tag}"))))
+}
+
+fn unescape(s: &str) -> String {
+    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
+}
+
+/// The feed has the notes as HTML; the update window shows simple markdown.
+fn html_to_markdown(html: &str) -> String {
+    let mut s = html.to_string();
+    for (from, to) in [
+        (r"(?i)<h[1-2][^>]*>", "\n## "),
+        (r"(?i)<h[3-6][^>]*>", "\n### "),
+        (r"(?i)</h[1-6]>", "\n"),
+        (r"(?i)<li[^>]*>", "\n- "),
+        (r"(?i)</?(strong|b)>", "**"),
+        (r"(?i)<br\s*/?>|</p>", "\n"),
+        (r"(?s)<[^>]+>", ""),
+    ] {
+        s = regex::Regex::new(from).unwrap().replace_all(&s, to).into_owned();
+    }
+    let s = unescape(&s);
+    let mut out: Vec<&str> = Vec::new();
+    for line in s.lines().map(str::trim_end) {
+        if line.trim().is_empty() && out.last().map_or(true, |l| l.trim().is_empty()) {
+            continue;
+        }
+        out.push(line);
+    }
+    out.join("\n").trim().to_string()
 }
 
 /// A found update, kept for the update window and the pop-up.
@@ -419,6 +534,10 @@ pub fn remove_image(kind: String) {
 
 /// Starts AniBlox with Windows, straight into the tray (HKCU Run key, no admin rights needed).
 pub fn set_autostart(on: bool) -> Res<()> {
+    // the settings are shared with the real AniBlox: a test build must not point autostart at itself
+    if crate::util::TEST {
+        return Ok(());
+    }
     #[cfg(windows)]
     {
         use winreg::enums::{HKEY_CURRENT_USER, KEY_SET_VALUE};

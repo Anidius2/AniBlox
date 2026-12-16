@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { errorIn } from "./errors";
 
 export interface Settings {
   lang: "auto" | "ru" | "en";
@@ -7,6 +8,8 @@ export interface Settings {
   installDir: string;
   channel: string;
   handleLinks: boolean;
+  /** Roblox left in the tray after its window closes is closed for good */
+  closeRobloxFully: boolean;
   multiInstance: boolean;
   animations: boolean;
   glass: boolean;
@@ -29,6 +32,10 @@ export interface Settings {
   joinFriends: number[];
   /** game dropped onto the "Let's go" panel */
   heroGame: FavGame | null;
+  /** folders of games (Games page; pinned ones on Home) */
+  folders?: { id: string; name: string; games: FavGame[] }[];
+  /** the eight places of the Home row: a pinned game, a folder, or empty (= recent) */
+  homeSlots?: ({ game: FavGame } | { folder: string } | null)[];
 }
 
 export interface FavGame {
@@ -81,6 +88,7 @@ export interface ModSettings {
   cursor: "default" | "blocks" | "arrow" | "dot" | "custom";
   font: "default" | "aniblox" | "comfortaa" | "unbounded" | "nunito" | "pixel" | "rubikmono" | "custom";
   shiftLock: "default" | "blocks" | "ring" | "plus" | "custom";
+  emoji: string;
 }
 
 export interface DiscordSettings {
@@ -98,6 +106,8 @@ export interface ModsInfo {
   customCursor: string | null;
   customFont: string | null;
   customShiftLock: string | null;
+  customEmoji: string | null;
+  sounds: string[];
 }
 
 export interface Account {
@@ -169,7 +179,7 @@ export interface Profile extends Omit<Friend, "avatar"> {
   isFriend: boolean;
 }
 
-export interface HookEvents { game: boolean; online: boolean; session: boolean; update: boolean; players: boolean }
+export interface HookEvents { game: boolean; online: boolean; session: boolean; update: boolean; players: boolean; wish: boolean }
 export interface HooksView {
   hasWebhook: boolean;
   webhookHint: string;
@@ -238,8 +248,12 @@ export interface Status {
   channel: string;
   installRoot: string;
   robloxRunning: boolean;
+  /** a game window is open (not just Roblox in the tray) */
+  robloxPlaying?: boolean;
   linksHandled: boolean;
   appVersion: string;
+  /** the "AniBlox Test" build */
+  test?: boolean;
 }
 
 export interface GameInfo {
@@ -291,7 +305,21 @@ export interface Note {
   own: boolean;
   /** a new AniBlox is out */
   update: AppUpdate | null;
+  /** a wishlist item went on sale / got cheaper */
+  wish: { text: string; icon: string; url: string } | null;
+  /** Roblox crashed: the game and server to rejoin */
+  crash?: { placeId: number; jobId: string; name: string; icon: string; code: string } | null;
 }
+
+/** A Roblox screenshot (Pictures\\Roblox). */
+export interface Shot { path: string; file: string; at: number; size: number }
+
+/** An entry of the notification centre (the bell). */
+export interface Logged { id: number; at: number; read: boolean; note: Note }
+
+/** A catalog item; price null = off sale, 0 = free. */
+export interface CatItem { id: number; kind: "Asset" | "Bundle"; name: string; icon: string; price: number | null; resale: number | null; limited: boolean }
+export interface Wish extends CatItem { addedPrice: number | null; target: number | null; targetTold: boolean; addedAt: number }
 
 export interface UpdateProgress {
   phase: "download" | "install" | "error";
@@ -362,6 +390,8 @@ export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   setSettings: (patch: Partial<Settings>) => invoke<Settings>("set_settings", { patch }),
   status: () => invoke<Status>("get_status"),
+  dragOutGame: (placeId: number, name: string, universeId?: number) => invoke<boolean>("drag_out_game", { placeId, name, universeId: universeId ?? null }),
+  releaseNotes: (version: string) => invoke<string | null>("release_notes", { version }),
   checkUpdate: () => invoke<{ latest: string; installed: string; upToDate: boolean }>("check_update"),
   launch: (link?: string) => invoke<void>("launch_roblox", { link: link ?? null }),
   launchState: () => invoke<LaunchState>("launch_state"),
@@ -378,11 +408,24 @@ export const api = {
   splashDemo: () => invoke<void>("splash_demo"),
   openLauncher: () => invoke<void>("open_launcher"),
   modsInfo: () => invoke<ModsInfo>("mods_info"),
-  modsImport: (kind: "death" | "cursor" | "font" | "shiftlock", path: string) => invoke<ModSettings>("mods_import", { kind, path }),
+  modsImport: (kind: string, path: string) => invoke<ModSettings>("mods_import", { kind, path }),
+  modsImportPng: (kind: "cursor" | "shiftlock", png: string) => invoke<ModSettings>("mods_import_png", { kind, png }),
+  modsReadImage: (path: string) => invoke<string>("mods_read_image", { path }),
+  modsEmoji: (key: string) => invoke<string>("mods_emoji", { key }),
+  modsReset: (kind: string) => invoke<ModSettings>("mods_reset", { kind }),
+  modsSound: (slot: string) => invoke<string>("mods_sound", { slot }),
+  shortcutIconSet: (png: string | null) => invoke<string | null>("shortcut_icon_set", { png }),
+  shortcutIconGet: () => invoke<string | null>("shortcut_icon_get"),
   openModsFolder: () => invoke<void>("open_mods_folder"),
   setMulti: (on: boolean) => invoke<boolean>("set_multi_instance", { on }),
   session: () => invoke<Session>("activity_state"),
   history: () => invoke<HistoryEntry[]>("activity_history"),
+  shotsList: () => invoke<Shot[]>("shots_list"),
+  shotsFolder: () => invoke<void>("shots_folder"),
+  shotsReveal: (path: string) => invoke<void>("shots_reveal", { path }),
+  shotsDelete: (path: string) => invoke<void>("shots_delete", { path }),
+  shotsRestore: (file: string) => invoke<void>("shots_restore", { file }),
+  shotsDrag: (path: string) => invoke<boolean>("shots_drag", { path }),
   clearHistory: () => invoke<void>("activity_clear_history"),
   discordRefresh: () => invoke<void>("discord_refresh"),
   account: () => invoke<Account | null>("account"),
@@ -413,6 +456,13 @@ export const api = {
   avatarForGame: (placeId: number, game: string, outfit: string | null) => invoke<Wardrobe>("avatar_for_game", { placeId, game, outfit }),
   avatarOwned: (assetIds: number[]) => invoke<number[]>("avatar_owned", { assetIds }),
   avatarOfUser: (userId: number) => invoke<AvatarNow>("avatar_of_user", { userId }),
+  catalogSearch: (keyword: string, cursor: string) => invoke<{ items: CatItem[]; next: string }>("catalog_search", { keyword, cursor }),
+  hooksColor: (hex: string) => invoke<void>("hooks_color", { hex }),
+  wishGet: () => invoke<Wish[]>("wish_get"),
+  wishAdd: (it: { id: number; kind: string; name: string; icon: string }) => invoke<Wish[]>("wish_add", { id: it.id, kind: it.kind, name: it.name, icon: it.icon }),
+  wishRemove: (id: number, kind: string) => invoke<Wish[]>("wish_remove", { id, kind }),
+  wishTarget: (id: number, kind: string, target: number | null) => invoke<Wish[]>("wish_target", { id, kind, target }),
+  wishRefresh: () => invoke<Wish[]>("wish_refresh"),
   hooksGet: () => invoke<HooksView>("hooks_get"),
   hooksSetWebhook: (url: string) => invoke<HooksView>("hooks_set_webhook", { url }),
   hooksTest: () => invoke<void>("hooks_test"),
@@ -427,6 +477,9 @@ export const api = {
   removeAccount: (id: number) => invoke<Accounts>("remove_account", { id }),
   searchGames: (query: string) => invoke<SearchHit[]>("search_games", { query }),
   notifyNext: () => invoke<Note | null>("notify_next"),
+  notesList: () => invoke<Logged[]>("notes_list"),
+  notesSeen: () => invoke<void>("notes_seen"),
+  notesClear: () => invoke<void>("notes_clear"),
   notifyJoin: (placeId: number, jobId: string) => invoke<void>("notify_join", { placeId, jobId }),
   notifyTest: () => invoke<void>("notify_test"),
   setHotkeys: (keys: Record<string, string>) => invoke<void>("set_hotkeys", { keys }),
@@ -445,7 +498,9 @@ export const api = {
 };
 
 export function errText(e: unknown): string {
-  return typeof e === "string" ? e : e instanceof Error ? e.message : JSON.stringify(e);
+  const text = typeof e === "string" ? e : e instanceof Error ? e.message : JSON.stringify(e);
+  // the core reports in Russian: with the interface in English, in English
+  return errorIn(document.documentElement.lang || "ru", text);
 }
 
 export function bytes(n: number, lang: "ru" | "en"): string {

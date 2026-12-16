@@ -88,6 +88,10 @@ mod imp {
     /// The Roblox icon: AniBlox's own Roblox client (always there while AniBlox works),
     /// else the stock one, else AniBlox's.
     fn icon(s: &crate::settings::Settings) -> Option<String> {
+        // the player's own picture wins
+        if let Some(own) = super::own_icon() {
+            return Some(own.to_string_lossy().into_owned());
+        }
         if let Some(dir) = crate::deploy::installed_dir(s) {
             let exe = dir.join(crate::deploy::EXE);
             if exe.exists() {
@@ -128,7 +132,9 @@ mod imp {
             let Some(l) = open(&path) else { continue };
             let t = target(&l);
             let ours = t.eq_ignore_ascii_case(&me);
-            if !(is_stock(&t) || ours) {
+            // another AniBlox (an older install, a test build) took it before: it becomes ours
+            let other_aniblox = !ours && Path::new(&t).file_name().map(|n| n.to_string_lossy().eq_ignore_ascii_case("aniblox.exe")).unwrap_or(false);
+            if !(is_stock(&t) || ours || other_aniblox) {
                 continue; // someone else's shortcut named Roblox: leave it
             }
             if ours && description(&l) == MARK && current_icon(&l).eq_ignore_ascii_case(&icon) {
@@ -187,3 +193,63 @@ mod imp {
 }
 
 pub use imp::{give_back, take};
+
+/// The player's own picture for the Roblox shortcut (an .ico AniBlox made from their image).
+pub fn own_icon() -> Option<std::path::PathBuf> {
+    let rd = std::fs::read_dir(crate::mods::assets_dir()).ok()?;
+    rd.flatten().map(|e| e.path()).find(|p| {
+        let n = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        n.starts_with("shortcut-") && n.ends_with(".ico")
+    })
+}
+
+/// Sets (PNG, already square, from the launcher) or clears the shortcut picture, then
+/// refreshes the shortcuts. A new file name each time: Windows caches icons by path.
+#[tauri::command]
+pub fn shortcut_icon_set(store: tauri::State<'_, crate::settings::SettingsStore>, png: Option<String>) -> crate::util::Res<Option<String>> {
+    use crate::util::Ctx;
+    use base64::Engine;
+    let dir = crate::mods::assets_dir();
+    std::fs::create_dir_all(&dir).ctx("Папка AniBlox")?;
+    if let Some(old) = own_icon() {
+        let _ = std::fs::remove_file(old);
+    }
+    let _ = std::fs::remove_file(dir.join("shortcut.png"));
+    if let Some(b64) = png {
+        let bytes = base64::engine::general_purpose::STANDARD.decode(b64.trim()).map_err(|_| "Картинка не читается")?;
+        if bytes.len() < 24 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" {
+            return Err("Нужна PNG-картинка".into());
+        }
+        let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+        let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+        if w > 256 || h > 256 || w == 0 || h == 0 {
+            return Err("Картинка должна быть до 256×256".into());
+        }
+        // an .ico with one PNG image inside (Windows Vista and newer read these)
+        let mut ico = Vec::with_capacity(22 + bytes.len());
+        ico.extend_from_slice(&[0, 0, 1, 0, 1, 0]);
+        ico.push(if w == 256 { 0 } else { w as u8 });
+        ico.push(if h == 256 { 0 } else { h as u8 });
+        ico.extend_from_slice(&[0, 0, 1, 0, 32, 0]);
+        ico.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+        ico.extend_from_slice(&22u32.to_le_bytes());
+        ico.extend_from_slice(&bytes);
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        std::fs::write(dir.join(format!("shortcut-{stamp}.ico")), &ico).ctx("Иконка")?;
+        std::fs::write(dir.join("shortcut.png"), &bytes).ctx("Иконка")?;
+    }
+    let s = store.get();
+    if s.handle_links {
+        let _ = take(&s);
+    }
+    Ok(shortcut_icon_get())
+}
+
+/// The player's picture (PNG, base64) for the launcher, if there is one.
+#[tauri::command]
+pub fn shortcut_icon_get() -> Option<String> {
+    use base64::Engine;
+    let png = std::fs::read(crate::mods::assets_dir().join("shortcut.png")).ok()?;
+    own_icon()?;
+    Some(base64::engine::general_purpose::STANDARD.encode(png))
+}

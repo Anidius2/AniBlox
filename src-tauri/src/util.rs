@@ -37,6 +37,15 @@ pub fn local_appdata() -> PathBuf {
 }
 
 /// Where AniBlox keeps its own things: settings, flag profiles, download cache.
+/// A test build ("AniBlox Test", built by the test script with ANIBLOX_TEST set): it lives beside
+/// the real AniBlox, shares its data, and never takes over Roblox links or shortcuts, nor updates itself.
+pub const TEST: bool = option_env!("ANIBLOX_TEST").is_some();
+
+/// The real, installed AniBlox: not `tauri dev`, not a test build. Only it takes links and shortcuts.
+pub fn real_install() -> bool {
+    !cfg!(debug_assertions) && !TEST
+}
+
 pub fn data_dir() -> PathBuf {
     local_appdata().join("AniBlox")
 }

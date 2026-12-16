@@ -269,6 +269,7 @@ fn finish_session(app: &AppHandle) {
         h.truncate(HISTORY_MAX);
         let _ = write_json(&history_path(), &h);
         let _ = app.emit("history", ());
+        crate::jumplist::refresh(app);
     }
     update(app, |s| *s = Session { status: "idle".into(), ..Default::default() });
 }

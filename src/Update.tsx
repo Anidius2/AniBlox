@@ -9,7 +9,7 @@ import { sfx } from "./sfx";
 type Stage = "info" | "download" | "install" | "error";
 
 /** Release notes from GitHub (markdown) as simple blocks: headings, bullets, paragraphs. */
-function Notes({ text }: { text: string }) {
+export function Notes({ text }: { text: string }) {
   const blocks = useMemo(() => {
     const out: Array<{ kind: "h" | "li" | "p"; text: string }> = [];
     for (const raw of text.split(/\r?\n/)) {

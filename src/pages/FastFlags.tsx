@@ -9,7 +9,7 @@ import { ALLOWLIST, PRESETS, QUICK, applyOption, applyPreset, currentOption, par
 type Naming = { mode: "new" | "copy" | "rename"; value: string } | null;
 
 export function FastFlags() {
-  const { t, L, fail, toast, confirm, lang, openMenu } = useStore();
+  const { t, L, fail, toast, lang, openMenu, remember } = useStore();
   const [picking, setPicking] = useState<string | null>(null);
   const [store, setStore] = useState<FlagStore | null>(null);
   const [naming, setNaming] = useState<Naming>(null);
@@ -58,10 +58,13 @@ export function FastFlags() {
 
   const remove = async () => {
     if (Object.keys(store.profiles).length <= 1) return;
-    if (!(await confirm(t("flags.deleteConfirm", { name: store.active })))) return;
+    // undoable, so no "are you sure"
+    const before = store;
     const profiles = { ...store.profiles };
     delete profiles[store.active];
-    void save({ active: Object.keys(profiles)[0], profiles, games: store.games.filter((g) => g.profile !== store.active) });
+    const after = { active: Object.keys(profiles)[0], profiles, games: store.games.filter((g) => g.profile !== store.active) };
+    void save(after);
+    remember(L(`Профиль «${before.active}» удалён`, `Profile "${before.active}" deleted`), () => save(before), () => save(after));
   };
 
   const addFlag = () => {

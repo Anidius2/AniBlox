@@ -54,10 +54,15 @@ pub fn open_splash(app: &AppHandle, demo: bool) {
             .resizable(false)
             .maximizable(false)
             .decorations(false)
+            .always_on_top(true)
+            .focused(true)
             .center()
             .build();
-        if let Err(e) = built {
-            crate::util::log(format!("splash window: {e}"));
+        match built {
+            Ok(w) => {
+                let _ = w.set_focus();
+            }
+            Err(e) => crate::util::log(format!("splash window: {e}")),
         }
     });
 }

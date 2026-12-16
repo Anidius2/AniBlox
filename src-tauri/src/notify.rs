@@ -30,6 +30,93 @@ pub struct Note {
     pub own: bool,
     /// a new AniBlox is out
     pub update: Option<crate::system::AppUpdate>,
+    /// a wishlist item: what happened, its picture, its page
+    pub wish: Option<WishNote>,
+    /// Roblox crashed: the game and server it was on, to rejoin
+    pub crash: Option<CrashNote>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CrashNote {
+    pub place_id: u64,
+    pub job_id: String,
+    pub name: String,
+    pub icon: String,
+    /// the exit code, for the curious (hex)
+    pub code: String,
+}
+
+/// One entry of the notification centre (the bell): every pop-up, kept even when pop-ups are off.
+#[derive(Serialize, serde::Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Logged {
+    pub id: u64,
+    pub at: u64,
+    pub read: bool,
+    pub note: serde_json::Value,
+}
+
+const LOG_KEEP: usize = 80;
+static LOG: Mutex<Option<Vec<Logged>>> = Mutex::new(None);
+
+fn log_path() -> std::path::PathBuf {
+    crate::util::data_dir().join("notes.json")
+}
+
+fn with_log<T>(f: impl FnOnce(&mut Vec<Logged>) -> T) -> T {
+    let mut g = LOG.lock().unwrap_or_else(|e| e.into_inner());
+    let list = g.get_or_insert_with(|| std::fs::read(log_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default());
+    f(list)
+}
+
+fn save_log(list: &[Logged]) {
+    let _ = crate::util::write_json(&log_path(), &list);
+}
+
+/// Keeps a note for the bell and tells the launcher window.
+fn remember(app: &AppHandle, n: &Note) {
+    let Ok(note) = serde_json::to_value(n) else { return };
+    with_log(|list| {
+        let id = list.iter().map(|x| x.id).max().unwrap_or(0) + 1;
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        list.insert(0, Logged { id, at, read: false, note });
+        list.truncate(LOG_KEEP);
+        save_log(list);
+    });
+    let _ = app.emit("notes", ());
+}
+
+#[tauri::command]
+pub fn notes_list() -> Vec<Logged> {
+    with_log(|l| l.clone())
+}
+
+/// The bell was opened: everything in it is seen.
+#[tauri::command]
+pub fn notes_seen() {
+    with_log(|l| {
+        if l.iter().any(|x| !x.read) {
+            l.iter_mut().for_each(|x| x.read = true);
+            save_log(l);
+        }
+    });
+}
+
+#[tauri::command]
+pub fn notes_clear() {
+    with_log(|l| {
+        l.clear();
+        save_log(l);
+    });
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct WishNote {
+    pub text: String,
+    pub icon: String,
+    pub url: String,
 }
 
 #[derive(Default)]
@@ -105,7 +192,9 @@ pub fn start(app: &AppHandle) {
                             if !own {
                                 crate::hooks::friend_playing(&f);
                             }
-                            fresh.push(Note { friend: Some(f), text: None, joinable, own, update: None });
+                            let n = Note { friend: Some(f), text: None, joinable, own, update: None, wish: None, crash: None };
+                            remember(&app, &n);
+                            fresh.push(n);
                         }
                     }
                     seen = now;
@@ -126,13 +215,41 @@ pub fn start(app: &AppHandle) {
 
 /// A short message in the pop-up corner (hotkey feedback). Call off the main thread.
 pub fn info(app: &AppHandle, text: String) {
-    app.state::<NotifyHub>().push(Note { friend: None, text: Some(text), joinable: false, own: false, update: None });
+    app.state::<NotifyHub>().push(Note { friend: None, text: Some(text), joinable: false, own: false, update: None, wish: None, crash: None });
+    show(app);
+}
+
+/// A wishlist item went on sale / got cheaper (from the wishlist check, off the main thread).
+pub fn wish(app: &AppHandle, text: String, icon: String, url: String) {
+    let n = Note { friend: None, text: None, joinable: false, own: false, update: None, wish: Some(WishNote { text, icon, url }), crash: None };
+    remember(app, &n);
+    app.state::<NotifyHub>().push(n);
     show(app);
 }
 
 /// "A new AniBlox is out" pop-up (from the start-up check, off the main thread).
 pub fn update_available(app: &AppHandle, u: crate::system::AppUpdate) {
-    app.state::<NotifyHub>().push(Note { friend: None, text: None, joinable: false, own: false, update: Some(u) });
+    let n = Note { friend: None, text: None, joinable: false, own: false, update: Some(u), wish: None, crash: None };
+    remember(app, &n);
+    app.state::<NotifyHub>().push(n);
+    show(app);
+}
+
+/// Roblox ended with an error (from the launch watcher, off the main thread): "rejoin" pop-up.
+pub fn crash(app: &AppHandle, code: u32) {
+    // the game it was in: the session if still known, else the game that just went into the history
+    let s = app.state::<crate::activity::ActivityHub>().session();
+    let (place_id, job_id, name, icon) = if s.place_id > 0 {
+        (s.place_id, s.job_id.clone(), s.game.as_ref().map(|g| g.name.clone()).unwrap_or_default(), s.game.as_ref().map(|g| g.icon.clone()).unwrap_or_default())
+    } else {
+        match crate::activity::history().into_iter().next() {
+            Some(h) => (h.place_id, h.job_id, h.name, h.icon),
+            None => (0, String::new(), String::new(), String::new()),
+        }
+    };
+    let n = Note { friend: None, text: None, joinable: false, own: false, update: None, wish: None, crash: Some(CrashNote { place_id, job_id, name, icon, code: format!("{code:#x}") }) };
+    remember(app, &n);
+    app.state::<NotifyHub>().push(n);
     show(app);
 }
 
@@ -238,6 +355,8 @@ pub async fn notify_test(app: AppHandle) -> Res<()> {
         joinable: false,
         own: false,
         update: None,
+        wish: None,
+        crash: None,
     });
     show(&app);
     Ok(())

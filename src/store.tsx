@@ -24,6 +24,8 @@ interface Toast {
   id: number;
   text: string;
   kind: "ok" | "info" | "error";
+  /** a button on the toast ("Undo") */
+  action?: { label: string; run: () => void; hint?: string };
   /** playing its leaving animation */
   leaving?: boolean;
 }
@@ -45,7 +47,13 @@ interface Store {
   lang: "ru" | "en";
   t: (key: Key, vars?: Record<string, string | number>) => string;
   L: (ru: string, en: string) => string;
-  update: (patch: Partial<Settings>) => Promise<void>;
+  /**
+   * Saves settings. A change the player made shows a toast with "Undo" (Ctrl+Z works too);
+   * `label` says what changed, `silent` skips both (changes made by the launcher itself).
+   */
+  update: (patch: Partial<Settings>, opts?: { label?: string; silent?: boolean }) => Promise<void>;
+  /** puts something done outside the settings (a wish removed, a watch stopped) on the undo list */
+  remember: (label: string, undo: () => Promise<unknown> | void, redo?: () => Promise<unknown> | void) => void;
   status: Status | null;
   refreshStatus: () => Promise<void>;
   launch: LaunchState;
@@ -67,7 +75,7 @@ interface Store {
   splashImage: string | null;
   refreshImages: () => void;
   toasts: Toast[];
-  toast: (text: string, kind?: Toast["kind"]) => void;
+  toast: (text: string, kind?: Toast["kind"], action?: Toast["action"]) => void;
   fail: (e: unknown) => void;
   confirm: (text: string) => Promise<boolean>;
   confirmReq: ConfirmReq | null;
@@ -92,11 +100,66 @@ const Ctx = createContext<Store | null>(null);
 
 const idle: LaunchState = { phase: "idle", progress: null, game: null, error: null, fromLink: false };
 
+// where the last click was: a theme change grows from there
+const lastClick = { x: innerWidth / 2, y: innerHeight / 2 };
+if (typeof window !== "undefined") {
+  window.addEventListener("pointerdown", (e) => { lastClick.x = e.clientX; lastClick.y = e.clientY; }, { capture: true, passive: true });
+}
+
+/** What a settings change was, for the undo toast. */
+function describeChange(keys: string[], before: Settings, next: Settings, lang: "ru" | "en"): string {
+  const ru = lang === "ru";
+  const NAMES: Record<string, [string, string]> = {
+    theme: ["Тема", "Theme"], glass: ["Стекло", "Glass"], lang: ["Язык", "Language"], splashStyle: ["Окно загрузки", "Loading window"],
+    sounds: ["Звуки интерфейса", "Interface sounds"], animations: ["Анимации", "Animations"], closeToTray: ["Сворачивание в трей", "Close to tray"],
+    autostart: ["Запуск с Windows", "Start with Windows"], closeRobloxFully: ["Закрывать Roblox полностью", "Close Roblox fully"],
+    autoClean: ["Автоочистка", "Auto clean"], autoUpdate: ["Автообновление", "Auto update"], customTheme: ["Своя тема", "Custom theme"],
+    notify: ["Уведомления", "Notifications"], discord: ["Статус в Discord", "Discord status"], mods: ["Моды", "Mods"],
+    favorites: ["Избранное", "Favourites"], folders: ["Папки", "Folders"], homeSlots: ["Главная", "Home"], addedGames: ["Игры", "Games"],
+    joinFriends: ["Доступ друзей", "Friends' access"], heroGame: ["Игра на главной", "Home game"], multiInstance: ["Несколько окон Roblox", "Multiple Roblox windows"],
+    channel: ["Канал Roblox", "Roblox channel"], hotkeys: ["Горячие клавиши", "Hotkeys"],
+  };
+  // parts of grouped settings (mods, notifications, Discord status, custom theme)
+  const PARTS: Record<string, [string, string]> = {
+    cursor: ["Курсор", "Cursor"], shiftLock: ["Курсор шифт-лока", "Shift-lock cursor"], font: ["Шрифт", "Font"], emoji: ["Эмодзи", "Emoji"],
+    deathSound: ["Звук смерти", "Death sound"], friends: ["Уведомления о друзьях", "Friend pop-ups"], enabled: ["Включено", "Enabled"],
+    accent: ["Цвет акцента", "Accent colour"], bg: ["Цвет фона", "Background colour"], showServer: ["Регион сервера", "Server region"],
+  };
+  const k = keys[0];
+  const [nr, ne] = NAMES[k] ?? ["Настройка", "Setting"];
+  const get = (o: Settings, key: string) => (o as unknown as Record<string, unknown>)[key];
+  const onOff = (name: string, v: boolean) => (ru ? `${name}: ${v ? "вкл" : "выкл"}` : `${name}: ${v ? "on" : "off"}`);
+  const v = get(next, k);
+  if (keys.length === 1 && typeof v === "boolean") return onOff(ru ? nr : ne, v);
+  const old = get(before, k);
+  if (keys.length === 1 && v && old && typeof v === "object" && !Array.isArray(v)) {
+    const changed = Object.keys(v).filter((x) => JSON.stringify((v as Record<string, unknown>)[x]) !== JSON.stringify((old as Record<string, unknown>)[x]));
+    if (changed.length === 1) {
+      const sub = changed[0];
+      const sv = (v as Record<string, unknown>)[sub];
+      const [pr, pe] = PARTS[sub] ?? [nr, ne];
+      if (typeof sv === "boolean") return onOff(ru ? pr : pe, sv);
+      return ru ? `${pr}: изменено` : `${pe}: changed`;
+    }
+  }
+  return ru ? `${nr}: изменено` : `${ne}: changed`;
+}
+
+const savedPage: Page = (() => {
+  try {
+    const p = localStorage.getItem("aniblox.page") as Page | null;
+    return p && PAGE_ORDER.includes(p) ? p : "home";
+  } catch {
+    return "home";
+  }
+})();
+
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
   const [launch, setLaunch] = useState<LaunchState>(idle);
-  const [page, setPage] = useState<Page>("home");
+  // the launcher opens on the page it was closed on
+  const [page, setPage] = useState<Page>(savedPage);
   const [prevPage, setPrevPage] = useState<Page>("home");
   const [openGame, setOpenGame] = useState<number | null>(null);
   const [account, setAccount] = useState<Account | null>(null);
@@ -113,7 +176,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setMenu({ x: e.clientX, y: e.clientY, items });
   }, []);
   const closeMenu = useCallback(() => setMenu(null), []);
-  const pageRef = useRef<Page>("home");
+  const pageRef = useRef<Page>(savedPage);
   const go = useCallback((p: Page) => {
     if (pageRef.current === p) return;
     setPrevPage(pageRef.current);
@@ -121,6 +184,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setPage(p);
     sfx.tab();
   }, []);
+  useEffect(() => {
+    try { localStorage.setItem("aniblox.page", page); } catch { /* storage may be off */ }
+  }, [page]);
   const showGame = useCallback((placeId: number | null) => {
     setOpenGame(placeId);
     if (placeId != null) go("games");
@@ -140,18 +206,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const t = useCallback((key: Key, vars?: Record<string, string | number>) => translate(lang, key, vars), [lang]);
   const L = useCallback((ru: string, en: string) => (lang === "ru" ? ru : en), [lang]);
 
-  const toast = useCallback((text: string, kind: Toast["kind"] = "info") => {
+  const dropToast = useCallback((id: number) => {
+    setToasts((x) => x.map((y) => (y.id === id ? { ...y, leaving: true } : y)));
+    setTimeout(() => setToasts((x) => x.filter((y) => y.id !== id)), 320);
+  }, []);
+  const toast = useCallback((text: string, kind: Toast["kind"] = "info", action?: Toast["action"]) => {
     const id = nextId.current++;
     let dup = false;
-    // the same message already on screen isn't stacked again
+    // the same message already on screen isn't stacked again; an undo toast replaces the previous one
     setToasts((x) => {
-      dup = x.some((y) => y.text === text && !y.leaving);
-      return dup ? x : [...x, { id, text, kind }];
+      dup = !action && x.some((y) => y.text === text && !y.leaving);
+      const rest = action ? x.map((y) => (y.action && !y.leaving ? { ...y, leaving: true } : y)) : x;
+      if (action) setTimeout(() => setToasts((z) => z.filter((y) => !(y.action && y.leaving && y.id !== id))), 320);
+      return dup ? x : [...rest, { id, text, kind, action: action && { ...action, run: () => { dropToast(id); action.run(); } } }];
     });
-    setTimeout(() => {
-      setToasts((x) => x.map((y) => (y.id === id ? { ...y, leaving: true } : y)));
-      setTimeout(() => setToasts((x) => x.filter((y) => y.id !== id)), 320);
-    }, kind === "error" ? 7000 : 3500);
+    setTimeout(() => dropToast(id), kind === "error" ? 7000 : action ? 6000 : 3500);
     if (kind === "error") sfx.error();
     else if (kind === "ok") sfx.ok();
   }, []);
@@ -179,12 +248,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (e.payload.phase === "done" || e.payload.phase === "idle" || e.payload.phase === "error") void refreshStatus();
     });
     // Roblox may start or close on its own: keep the status fresh
-    const timer = setInterval(() => void refreshStatus(), 8000);
+    // (only while the window is shown: hidden in the tray, nobody looks at it)
+    const timer = setInterval(() => { if (!document.hidden) void refreshStatus(); }, 8000);
+    const onShow = () => { if (!document.hidden) void refreshStatus(); };
+    document.addEventListener("visibilitychange", onShow);
     return () => {
       void off.then((f) => f());
       void offAcc.then((f) => f());
       void offMode.then((f) => f());
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", onShow);
     };
   }, [fail, refreshStatus, refreshImages]);
 
@@ -199,9 +272,28 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return () => { clearInterval(timer); clearTimeout(first); };
   }, []);
 
+  const themeKey = useRef("");
   useEffect(() => {
     if (!settings) return;
-    applyTheme(settings.theme, settings.customTheme, settings.mode === "studio");
+    // a new theme spreads out in a circle from where the player clicked
+    const key = JSON.stringify([settings.theme, settings.customTheme]);
+    const changed = themeKey.current !== "" && themeKey.current !== key;
+    themeKey.current = key;
+    const paint = () => applyTheme(settings.theme, settings.customTheme, settings.mode === "studio");
+    const vt = (document as Document & { startViewTransition?: (cb: () => void) => unknown }).startViewTransition;
+    if (changed && vt && settings.animations && document.hasFocus()) {
+      const root = document.documentElement;
+      const r = Math.hypot(Math.max(lastClick.x, innerWidth - lastClick.x), Math.max(lastClick.y, innerHeight - lastClick.y));
+      root.style.setProperty("--tx", `${lastClick.x}px`);
+      root.style.setProperty("--ty", `${lastClick.y}px`);
+      root.style.setProperty("--tr", `${Math.ceil(r)}px`);
+      vt.call(document, paint);
+    } else {
+      paint();
+    }
+    // the Discord cards take the theme's colour
+    const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
+    if (/^#[0-9a-f]{6}$/i.test(accent)) void api.hooksColor(accent).catch(() => {});
     document.documentElement.dataset.motion = settings.animations ? "on" : "off";
     document.documentElement.classList.toggle("no-glass", !settings.glass);
     setSoundsEnabled(settings.sounds);
@@ -209,15 +301,105 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     void api.trayLang(lang).catch(() => {});
   }, [settings, lang]);
 
+  // ---- undo: every change the player makes can be taken back (the toast's button, or Ctrl+Z) ----
+  const settingsRef = useRef<Settings | null>(null);
+  settingsRef.current = settings;
+  type Step = { label: string; undo: () => Promise<unknown> | void; redo?: () => Promise<unknown> | void; sig?: string; at?: number; after?: Partial<Settings> };
+  const undoStack = useRef<Step[]>([]);
+  // what was undone, to bring back (Ctrl+Y / Ctrl+Shift+Z / Ctrl+X); a new change clears it
+  const redoStack = useRef<Step[]>([]);
+  const langRef = useRef(lang);
+  langRef.current = lang;
+  const redoRef = useRef<() => Promise<void>>(async () => {});
+  const undoLast = useCallback(async () => {
+    const last = undoStack.current.pop();
+    if (!last) return;
+    setToasts((x) => x.map((y) => (y.action ? { ...y, leaving: true } : y)));
+    try {
+      await last.undo();
+      sfx.tab();
+      const ru = langRef.current === "ru";
+      if (last.redo) {
+        redoStack.current.push(last);
+        toast(ru ? `Отменено: ${last.label}` : `Undone: ${last.label}`, "info", { label: ru ? "Вернуть" : "Redo", hint: "Ctrl+Y", run: () => void redoRef.current() });
+      } else toast(ru ? `Отменено: ${last.label}` : `Undone: ${last.label}`, "info");
+    } catch (e) {
+      fail(e);
+    }
+  }, [toast, fail]);
+  const push = useCallback((step: Step) => {
+    undoStack.current.push(step);
+    if (undoStack.current.length > 40) undoStack.current.shift();
+    toast(step.label, "ok", { label: langRef.current === "ru" ? "Отменить" : "Undo", hint: "Ctrl+Z", run: () => void undoLast() });
+  }, [toast, undoLast]);
+  const redoLast = useCallback(async () => {
+    const step = redoStack.current.pop();
+    if (!step?.redo) return;
+    setToasts((x) => x.map((y) => (y.action ? { ...y, leaving: true } : y)));
+    try {
+      await step.redo();
+      sfx.tab();
+      // back on the undo list, so it can be undone again
+      push(step);
+    } catch (e) {
+      fail(e);
+    }
+  }, [push, fail]);
+  redoRef.current = redoLast;
+  const remember = useCallback((label: string, undo: () => Promise<unknown> | void, redo?: () => Promise<unknown> | void) => {
+    redoStack.current = [];
+    push({ label, undo, redo });
+  }, [push]);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const undo = e.code === "KeyZ" && !e.shiftKey;
+      const redo = (e.code === "KeyY" && !e.shiftKey) || (e.code === "KeyZ" && e.shiftKey) || (e.code === "KeyX" && !e.shiftKey);
+      if (!undo && !redo) return;
+      // in a text field these keys are that field's own (undo, cut…)
+      const el = e.target as HTMLElement | null;
+      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
+      if (undo && undoStack.current.length) {
+        e.preventDefault();
+        void undoLast();
+      } else if (redo && redoStack.current.length) {
+        e.preventDefault();
+        void redoLast();
+      }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [undoLast, redoLast]);
+
   const update = useCallback(
-    async (patch: Partial<Settings>) => {
+    async (patch: Partial<Settings>, opts?: { label?: string; silent?: boolean }) => {
+      const before = settingsRef.current;
+      const keys = Object.keys(patch) as (keyof Settings)[];
       try {
-        setSettings(await api.setSettings(patch));
+        const next = await api.setSettings(patch);
+        setSettings(next);
+        if (opts?.silent || !before || !keys.length) return;
+        const prev = Object.fromEntries(keys.map((k) => [k, (before as unknown as Record<string, unknown>)[k] ?? null])) as Partial<Settings>;
+        if (keys.every((k) => JSON.stringify(prev[k]) === JSON.stringify(next[k]))) return;
+        const label = opts?.label ?? describeChange(keys, before, next, langRef.current);
+        // a slider or colour picker sends many changes in a row: one undo takes them all back
+        const sig = keys.join(",") + "|" + label;
+        const after = Object.fromEntries(keys.map((k) => [k, (next as unknown as Record<string, unknown>)[k] ?? null])) as Partial<Settings>;
+        const last = undoStack.current[undoStack.current.length - 1];
+        if (last?.sig === sig && Date.now() - (last.at ?? 0) < 1500) {
+          last.at = Date.now();
+          last.after = after;
+          return;
+        }
+        const step: Step = { label, sig, at: Date.now(), after, undo: async () => setSettings(await api.setSettings(prev)) };
+        step.redo = async () => setSettings(await api.setSettings(step.after!));
+        redoStack.current = [];
+        push(step);
       } catch (e) {
         fail(e);
       }
     },
-    [fail],
+    [fail, push],
   );
 
   const isFavorite = useCallback((placeId: number) => !!settings?.favorites.some((f) => f.placeId === placeId), [settings]);
@@ -225,9 +407,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     (g: FavGame) => {
       if (!settings) return;
       const has = settings.favorites.some((f) => f.placeId === g.placeId);
-      void update({ favorites: has ? settings.favorites.filter((f) => f.placeId !== g.placeId) : [g, ...settings.favorites] });
+      const name = g.name || `Place ${g.placeId}`;
+      void update({ favorites: has ? settings.favorites.filter((f) => f.placeId !== g.placeId) : [g, ...settings.favorites] }, {
+        label: lang === "ru" ? (has ? `«${name}» убрана из избранного` : `«${name}» в избранном`) : has ? `"${name}" removed from favourites` : `"${name}" added to favourites`,
+      });
     },
-    [settings, update],
+    [settings, update, lang],
   );
 
   const confirm = useCallback((text: string) => new Promise<boolean>((resolve) => setConfirmReq({ text, resolve })), []);
@@ -269,12 +454,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
     }
     sfx.tab();
-    await update({ mode: m });
+    await update({ mode: m }, { silent: true });
   }, [lang, update]);
 
   const value: Store = {
     settings, lang, t, L, update, status, refreshStatus, launch, page, prevPage, go, openGame, showGame, account, setAccount,
-    menu, openMenu, closeMenu, isFavorite, toggleFavorite, appUpdate, heroImage, splashImage, refreshImages,
+    remember, menu, openMenu, closeMenu, isFavorite, toggleFavorite, appUpdate, heroImage, splashImage, refreshImages,
     toasts, toast, fail, confirm, confirmReq, closeConfirm, mode, switchMode, studioInstall, setStudioInstall, people, openPeople, closePeople, avatar, openAvatar, closeAvatar,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useMemo, useLayoutEffect, useRef, useState } from "react";
+import { DragGhost } from "./drag";
+import { FolderView } from "./pages/Folders";
+import { openPalette, Palette } from "./components/Palette";
+import { WhatsNew } from "./components/WhatsNew";
+import { Bell } from "./components/Bell";
+import { SelectionBar } from "./components/SelectionBar";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
-import { api, studio, type Accounts, type StudioInstallProgress, type StudioStatus } from "./api";
+import { api, errText, studio, type Accounts, type StudioInstallProgress, type StudioStatus } from "./api";
 import { isBusy, phaseText, PAGE_ORDER, PLAY_PAGES, STUDIO_PAGES, useStore, type Page } from "./store";
 import { Icon } from "./components/Icon";
 import { Blocks, Brandmark } from "./components/Blocks";
@@ -193,7 +199,7 @@ function useWindowDrag() {
 }
 
 function TopBar() {
-  const { t, page, go } = useStore();
+  const { t, L, page, go, status } = useStore();
   const win = getCurrentWindow();
   const drag = useWindowDrag();
   return (
@@ -204,12 +210,14 @@ function TopBar() {
           <ModeSwitch />
         </div>
         <div className="brand__col brand__col--text">
-          <span>AniBlox</span>
+          <span>AniBlox{status?.test && <b className="brand__test">TEST</b>}</span>
           <StudioWord />
         </div>
       </div>
       <Tabs />
       <div className="top__right">
+        <Bell />
+        <button className="gear" aria-label={L("Быстрый поиск", "Quick search")} title={L("Быстрый поиск (Ctrl+K)", "Quick search (Ctrl+K)")} onClick={openPalette}><Icon name="search" size={18} /></button>
         <AccountChip />
         <button className={`gear ${page === "settings" ? "gear--on" : ""}`} aria-label={t("nav.settings")} title={t("nav.settings")} onClick={() => go("settings")}>
           <Icon name="settings" size={18} />
@@ -236,7 +244,7 @@ export function useStudioStatus(): StudioStatus | null {
   useEffect(() => {
     void studio.status().then(setSt).catch(() => {});
     const off = listen<StudioStatus>("studio", (e) => setSt(e.payload));
-    const timer = setInterval(() => void studio.status().then(setSt).catch(() => {}), 10000);
+    const timer = setInterval(() => { if (!document.hidden) void studio.status().then(setSt).catch(() => {}); }, 10000);
     return () => { void off.then((f) => f()); clearInterval(timer); };
   }, []);
   return st;
@@ -275,7 +283,10 @@ function Toasts() {
   return (
     <div className="toasts" aria-live="polite">
       {toasts.map((x) => (
-        <div key={x.id} className={`toast toast--${x.kind} ${x.leaving ? "is-leaving" : ""}`}>{x.text}</div>
+        <div key={x.id} className={`toast toast--${x.kind} ${x.action ? "toast--undo" : ""} ${x.leaving ? "is-leaving" : ""}`}>
+          <span>{x.text}</span>
+          {x.action && <button className="toast__act" onClick={x.action.run}>{x.action.label}{x.action.hint && <kbd>{x.action.hint}</kbd>}</button>}
+        </div>
       ))}
     </div>
   );
@@ -312,18 +323,18 @@ function StudioInstall() {
     const off = listen<StudioInstallProgress>("studio:install", (e) => setP(e.payload));
     studio.install()
       .then(async () => {
-        await update({ mode: "studio" });
+        await update({ mode: "studio" }, { silent: true });
         toast(L("Roblox Studio установлена", "Roblox Studio is installed"), "ok");
         setStudioInstall(false);
       })
-      .catch((e) => { setP((x) => ({ ...x, phase: "error", error: String(e) })); fail(e); });
+      .catch((e) => { setP((x) => ({ ...x, phase: "error", error: errText(e) })); fail(e); });
     return () => { void off.then((f) => f()); };
   }, [studioInstall, setStudioInstall, update, fail, toast, L]);
   if (!studioInstall && !leavingInstall.shown) return null;
   const pct = p.total > 0 ? Math.min(100, Math.round((p.done / p.total) * 100)) : null;
   const text = p.phase === "download" ? L("Скачиваю установщик Studio", "Downloading the Studio installer")
     : p.phase === "install" ? L("Устанавливается в окне Roblox — дождись конца", "Installing in Roblox's window — wait for it to finish")
-    : p.phase === "error" ? (p.error ?? L("Не получилось", "Something went wrong"))
+    : p.phase === "error" ? (p.error ? errText(p.error) : L("Не получилось", "Something went wrong"))
     : L("Готово", "Done");
   return (
     <div className={`modal ${leavingInstall.leaving ? "is-leaving" : ""}`} role="dialog" aria-modal="true">
@@ -343,6 +354,32 @@ function StudioInstall() {
   );
 }
 
+/** Background animations rest while the launcher isn't looked at, or while a game is open:
+ *  Roblox gets the GPU, and nothing moves for nobody. */
+function useCalm(playing: boolean) {
+  useEffect(() => {
+    const root = document.documentElement;
+    let timer = 0;
+    const set = () => {
+      const away = document.hidden || !document.hasFocus();
+      window.clearTimeout(timer);
+      if (playing || document.hidden) root.classList.add("calm");
+      else if (away) timer = window.setTimeout(() => root.classList.add("calm"), 8000);
+      else root.classList.remove("calm");
+    };
+    set();
+    window.addEventListener("focus", set);
+    window.addEventListener("blur", set);
+    document.addEventListener("visibilitychange", set);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", set);
+      window.removeEventListener("blur", set);
+      document.removeEventListener("visibilitychange", set);
+    };
+  }, [playing]);
+}
+
 /** The pointer position as --px/--py (-1…1) for the background and card tilt; one rAF per frame at most. */
 function usePointerVars() {
   useEffect(() => {
@@ -353,10 +390,21 @@ function usePointerVars() {
       x = (e.clientX / window.innerWidth) * 2 - 1;
       y = (e.clientY / window.innerHeight) * 2 - 1;
       if (frame) return;
+      // only the background layers read these: set on <html> they'd make the browser
+      // re-check the style of the whole page on every mouse move
+      const card = (e.target as HTMLElement | null)?.closest?.<HTMLElement>(".gcard");
       frame = requestAnimationFrame(() => {
         frame = 0;
-        document.documentElement.style.setProperty("--px", x.toFixed(3));
-        document.documentElement.style.setProperty("--py", y.toFixed(3));
+        document.querySelectorAll<HTMLElement>(".blocks--live, .stage__blocks").forEach((el) => {
+          el.style.setProperty("--px", x.toFixed(3));
+          el.style.setProperty("--py", y.toFixed(3));
+        });
+        // the hovered card leans towards the pointer: its own position over the card
+        if (card) {
+          const r = card.getBoundingClientRect();
+          card.style.setProperty("--px", (((e.clientX - r.left) / r.width) * 2 - 1).toFixed(3));
+          card.style.setProperty("--py", (((e.clientY - r.top) / r.height) * 2 - 1).toFixed(3));
+        }
       });
     };
     window.addEventListener("pointermove", onMove, { passive: true });
@@ -382,8 +430,9 @@ function useModeSwap(mode: string): boolean {
 }
 
 export function App() {
-  const { page, prevPage, settings, mode } = useStore();
+  const { page, prevPage, settings, mode, status } = useStore();
   usePointerVars();
+  useCalm(!!status?.robloxPlaying);
   const swapping = useModeSwap(mode);
   // pages slide in from the side of the tab you came from; a mode switch rises in instead.
   // Fixed per page: if the class changed later, the page's entrance would replay (a visible twitch).
@@ -416,6 +465,11 @@ export function App() {
       <StatusBar />
       <StudioInstall />
       <People />
+      <FolderView />
+      <DragGhost />
+      <Palette />
+      <WhatsNew />
+      <SelectionBar />
       <AvatarEditor />
       <Confirm />
       <ContextMenu />

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { api, bytes, studio, type LocalFile, type StudioProject, type StudioRecent, type StudioStatus } from "../api";
+import { api, errText, bytes, studio, type LocalFile, type StudioProject, type StudioRecent, type StudioStatus } from "../api";
 import { Icon } from "../components/Icon";
 import { useStore } from "../store";
 
@@ -51,7 +51,7 @@ export function Projects() {
   const loadGames = useCallback(() => {
     setGamesErr(null);
     setGames(null);
-    studio.games().then(setGames).catch((e) => { setGames([]); setGamesErr(String(e)); });
+    studio.games().then(setGames).catch((e) => { setGames([]); setGamesErr(errText(e)); });
   }, []);
   useEffect(() => {
     loadRecent();

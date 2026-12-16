@@ -5,6 +5,7 @@ import { api, type Note } from "./api";
 import { useStore } from "./store";
 import { Icon } from "./components/Icon";
 import { sfx } from "./sfx";
+import { openUrl } from "@tauri-apps/plugin-opener";
 
 const SHOW_MS = 9000;
 const INFO_MS = 3500;
@@ -27,7 +28,7 @@ export function Notify() {
   const next = useCallback(async () => {
     const n = await api.notifyNext().catch(() => null);
     if (!n) return void getCurrentWindow().destroy();
-    left.current = n.update ? UPDATE_MS : n.friend ? SHOW_MS : INFO_MS;
+    left.current = n.update || n.crash ? UPDATE_MS : n.friend || n.wish ? SHOW_MS : INFO_MS;
     setAsking(false);
     setLeaving(false);
     setNote(n);
@@ -56,7 +57,7 @@ export function Notify() {
 
   useEffect(() => {
     if (!note || !settings) return;
-    if ((note.friend || note.update) && settings.notify.sound && settings.sounds) sfx.notify();
+    if ((note.friend || note.update || note.wish || note.crash) && settings.notify.sound && settings.sounds) sfx.notify();
     const timer = setInterval(() => {
       if (hover.current || asking) return;
       left.current -= 250;
@@ -77,6 +78,41 @@ export function Notify() {
         </div>
         <button className="note__x" aria-label={L("Закрыть", "Close")} onClick={(e) => { e.stopPropagation(); dismiss(); }}><Icon name="close" size={14} /></button>
         <span className="note__bar" style={{ animationDuration: `${UPDATE_MS}ms` }} />
+      </div>
+    );
+  }
+  if (note.crash) {
+    const c = note.crash;
+    const rejoin = () => { if (c.placeId) void api.notifyJoin(c.placeId, c.jobId).catch(() => {}); dismiss(); };
+    return (
+      <div className={`note note--click note--crash ${leaving ? "note--out" : ""}`} key={c.code + c.placeId} onMouseEnter={() => (hover.current = true)} onMouseLeave={() => (hover.current = false)} onClick={rejoin}>
+        <div className="note__avatar note__avatar--item">{c.icon ? <img src={c.icon} alt="" /> : <Icon name="games" size={26} />}<span className="note__heart note__heart--crash"><Icon name="close" size={11} /></span></div>
+        <div className="note__body">
+          <span className="note__title">{L("Roblox вылетел", "Roblox crashed")}</span>
+          {c.name && <span className="note__text ellipsis">{c.name}</span>}
+          <div className="note__btns">
+            {c.placeId > 0 && <button className="btn btn--small" onClick={(e) => { e.stopPropagation(); rejoin(); }}>{L("Перезайти", "Rejoin")}</button>}
+            <button className="btn btn--ghost btn--small" onClick={(e) => { e.stopPropagation(); void api.openFolder("logs").catch(() => {}); }}>{L("Лог", "Log")}</button>
+          </div>
+        </div>
+        <button className="note__x" aria-label={L("Закрыть", "Close")} onClick={(e) => { e.stopPropagation(); dismiss(); }}><Icon name="close" size={14} /></button>
+        <span className="note__bar" style={{ animationDuration: `${UPDATE_MS}ms` }} />
+      </div>
+    );
+  }
+  if (note.wish) {
+    const w = note.wish;
+    const open = () => { void openUrl(w.url).catch(() => {}); dismiss(); };
+    return (
+      <div className={`note note--click note--wish ${leaving ? "note--out" : ""}`} key={w.url + w.text} onMouseEnter={() => (hover.current = true)} onMouseLeave={() => (hover.current = false)} onClick={open}>
+        <div className="note__avatar note__avatar--item">{w.icon ? <img src={w.icon} alt="" /> : <Icon name="tag" size={26} />}<span className="note__heart"><Icon name="heart" size={12} /></span></div>
+        <div className="note__body">
+          <span className="note__title">{L("Желаемое", "Wishlist")}</span>
+          <span className="note__text">{w.text}</span>
+          <span className="note__hint">{L("Нажми, чтобы открыть", "Click to open")}</span>
+        </div>
+        <button className="note__x" aria-label={L("Закрыть", "Close")} onClick={(e) => { e.stopPropagation(); dismiss(); }}><Icon name="close" size={14} /></button>
+        <span className="note__bar" style={{ animationDuration: `${SHOW_MS}ms` }} />
       </div>
     );
   }

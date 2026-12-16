@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { api, hopServer, playRandom, serverLink, type FavGame, type FlagStore, type HistoryEntry } from "../api";
-import { FriendCard, GameCard, recentGames, useFriends, useGameMenu, type RecentGame } from "./Games";
+import { useLiveHistory } from "../history";
+import { api, errText, hopServer, playRandom, serverLink, type FavGame, type FlagStore, type HistoryEntry } from "../api";
+import { anyOf, FriendCard, GameCard, recentGames, useFriends, useGameMenu, type RecentGame } from "./Games";
+import { FolderCard } from "./Folders";
+import { useDragState, useDropTarget, type DragItem } from "../drag";
+import { folders, merge, placeAt, slots, type Folder } from "../library";
 import { sfx } from "../sfx";
 import { Icon } from "../components/Icon";
 import { Brandmark } from "../components/Blocks";
@@ -13,14 +17,14 @@ export function Home() {
   const [link, setLink] = useState("");
   const [flags, setFlags] = useState<FlagStore | null>(null);
   const [checking, setChecking] = useState(false);
-  const [history, setHistory] = useState<HistoryEntry[]>([]);
   const friends = useFriends();
   const busy = isBusy(launch);
   const pct = launch.progress != null ? Math.round(launch.progress * 100) : null;
 
+  // the game being played is in "recent" from the moment you join
+  const { history, session } = useLiveHistory();
   useEffect(() => {
     api.flagsGet().then(setFlags).catch(() => {});
-    api.history().then(setHistory).catch(() => {});
     const off = listen("fflags", () => void api.flagsGet().then(setFlags).catch(() => {}));
     return () => void off.then((f) => f());
   }, []);
@@ -57,16 +61,45 @@ export function Home() {
   };
 
   const pad = usePointerGlow(settings?.animations ?? true);
-  const recent = recentGames(history, settings?.favorites ?? []).slice(0, 8);
+  const allRecent = recentGames(history, settings?.favorites ?? []);
   const hero = settings?.heroGame ?? null;
   const setHero = (g: FavGame | null) => void update({ heroGame: g }).catch(fail);
-  const drag = useGameDrag(pad, (g) => {
-    sfx.play();
-    const base = { placeId: g.placeId, name: g.name, icon: g.icon };
-    setHero(base);
-    // the wide cover comes a moment later; without it the panel just shows the icon
-    void api.gameThumbnail(g.placeId).then((thumb) => update({ heroGame: { ...base, thumb } })).catch(() => {});
+  const drag = useDragState();
+  useDropTarget("pad", {
+    accepts: (it) => it.kind === "game",
+    onDrop: (it) => {
+      if (it.kind !== "game") return;
+      sfx.play();
+      const base = { placeId: it.game.placeId, name: it.game.name, icon: it.game.icon };
+      setHero(base);
+      // the wide cover comes a moment later; without it the panel just shows the icon
+      const cover = (left: number): Promise<void> =>
+        api.gameThumbnail(base.placeId).then((thumb) => update({ heroGame: { ...base, thumb } }, { silent: true })).catch(() =>
+          left > 0 ? new Promise((r) => setTimeout(r, 1500)).then(() => cover(left - 1)) : undefined);
+      void cover(2);
+    },
   });
+  // the Home row: pinned games and folders keep their places, the rest fill up with recent games
+  const pinned = slots(settings);
+  const fs = folders(settings);
+  const pinnedIds = new Set(pinned.flatMap((p) => (p && "game" in p ? [p.game.placeId] : [])));
+  // games put in a folder live in the folder, not loose among recent ones
+  const inFolders = new Set(fs.flatMap((f) => f.games.map((g) => g.placeId)));
+  const fill = allRecent.filter((g) => !anyOf(pinnedIds, g) && !anyOf(inFolders, g));
+  let next = 0;
+  const cells = pinned.map((p, i) => {
+    if (p && "game" in p) {
+      const r = allRecent.find((g) => g.placeId === p.game.placeId || g.places?.includes(p.game.placeId));
+      return { i, pin: true as const, game: r ?? { ...p.game, creator: "", last: 0, total: 0 } as RecentGame };
+    }
+    if (p && "folder" in p) {
+      const f = fs.find((x) => x.id === p.folder);
+      if (f) return { i, pin: true as const, folder: f };
+    }
+    const g = fill[next++];
+    return g ? { i, pin: false as const, game: g } : { i, pin: false as const };
+  });
+  const anything = cells.some((c) => "game" in c || "folder" in c);
   // the player's own panel picture always wins; otherwise the dropped game's cover fills the panel
   const cover = !heroImage && hero?.thumb ? hero.thumb : null;
   const bg = heroImage || cover;
@@ -75,11 +108,16 @@ export function Home() {
     if (hero) void playRandom(hero.placeId).catch(fail);
     else void play();
   };
-  const last = history[0];
+  const playing = !!(status?.robloxPlaying ?? status?.robloxRunning);
+  // in a game: that game and its server; otherwise the game played last
+  const now = playing && session?.status === "playing" && session.placeId ? session : null;
+  const last: Pick<HistoryEntry, "placeId" | "name" | "icon" | "universeId" | "rootPlaceId" | "jobId" | "privateServer"> | undefined = now
+    ? { placeId: now.placeId, name: now.game?.name ?? "", icon: now.game?.icon ?? "", universeId: now.universeId, rootPlaceId: 0, jobId: now.jobId, privateServer: now.privateServer }
+    : history[0];
 
   return (
     <div className="home">
-      <section className={`pad ${bg ? "pad--image" : ""} ${cover ? "pad--cover" : ""} ${drag.state && !drag.state.end ? "pad--target" : ""} ${drag.state?.over ? "pad--drop" : ""}`} ref={pad}
+      <section className={`pad ${bg ? "pad--image" : ""} ${cover ? "pad--cover" : ""} ${drag && !drag.end && drag.item.kind === "game" ? "pad--target" : ""} ${drag?.over === "pad" ? "pad--drop" : ""}`} ref={pad} data-drop="pad"
         style={bg ? { backgroundImage: `url(${bg})` } : undefined}
         onContextMenu={hero ? (e) => openMenu(e, [{ label: L("Убрать игру с панели", "Remove the game from the panel"), icon: "close", onClick: () => setHero(null) }]) : undefined}>
         <div className="pad__glow" aria-hidden="true" />
@@ -99,7 +137,7 @@ export function Home() {
               <button className="pad__chip-x" aria-label={L("Убрать игру", "Remove the game")} onClick={() => setHero(null)}><Icon name="close" size={12} /></button>
             </span>
           ) : (
-            <span className="eyebrow">{status?.robloxRunning ? t("home.running") : L("Готов к игре", "Ready to play")}</span>
+            <span className="eyebrow">{playing ? t("home.running") : L("Готов к игре", "Ready to play")}</span>
           )}
           <h1 className="pad__title">{L("Погнали", "Let's go")}<span className="accent">.</span></h1>
 
@@ -114,7 +152,7 @@ export function Home() {
               <div className={`bar ${pct == null ? "bar--busy" : ""}`}><div className="bar__fill" style={{ width: `${pct ?? 35}%` }} /></div>
             </div>
           )}
-          {launch.phase === "error" && launch.error && <p className="pad__error">{launch.error}</p>}
+          {launch.phase === "error" && launch.error && <p className="pad__error">{errText(launch.error)}</p>}
         </div>
       </section>
 
@@ -159,14 +197,17 @@ export function Home() {
               <span className="eyebrow">{L("Продолжить", "Continue")}</span>
               <span className="cont__name ellipsis">{last.name || `Place ${last.placeId}`}</span>
               <div className="cont__btns" onClick={(e) => e.stopPropagation()}>
+                {/* in the game: rejoin and hop; out of it: back to the server just left */}
                 {last.jobId && !last.privateServer && (
-                  <button className="chipbtn" onClick={() => { sfx.play(); void api.launch(serverLink(last.placeId, last.jobId)).catch(fail); }}>
-                    <Icon name="rejoin" size={14} /> {L("Перезайти", "Rejoin")}
+                  <button className="chipbtn pop" key={playing ? "re" : "back"} onClick={() => { sfx.play(); void api.launch(serverLink(last.placeId, last.jobId)).catch(fail); }}>
+                    <Icon name="rejoin" size={14} /> {playing ? L("Перезайти", "Rejoin") : L("Зайти обратно", "Go back in")}
                   </button>
                 )}
-                <button className="chipbtn" onClick={() => { sfx.play(); void hopServer(last.placeId, last.jobId).catch(fail); }}>
-                  <Icon name="shuffle" size={14} /> {L("Другой сервер", "Other server")}
-                </button>
+                {playing && (
+                  <button className="chipbtn pop" onClick={() => { sfx.play(); void hopServer(last.placeId, last.jobId).catch(fail); }}>
+                    <Icon name="shuffle" size={14} /> {L("Другой сервер", "Other server")}
+                  </button>
+                )}
               </div>
             </div>
             <button className="key key--small cont__play" aria-label={t("home.play")}
@@ -197,27 +238,22 @@ export function Home() {
 
       <section className="home__row">
         <div className="tile__head">
-          <h2 className="section-title">{L("Недавние игры", "Recent games")}</h2>
-          {recent.length > 0 && <button className="linkbtn" onClick={() => go("games")}>{L("Все игры", "All games")} →</button>}
+          <h2 className="section-title">{L("Мои игры", "My games")}</h2>
+          <button className="linkbtn" onClick={() => go("games")}>{L("Все игры", "All games")} →</button>
         </div>
-        {recent.length === 0 ? (
+        {!anything && !drag ? (
           <div className="empty-row pop">
             <Icon name="games" size={20} />
-            <span>{L("Здесь появятся игры, в которые ты играешь", "Games you play show up here")}</span>
+            <span>{L("Здесь появятся игры, в которые ты играешь. Можно перетащить сюда любую игру из поиска.", "Games you play show up here. You can also drag any game here from search.")}</span>
           </div>
         ) : (
           <div className="strip">
-            {recent.map((g, i) => <GameCard key={g.placeId} g={g} i={i} onGrab={drag.grab} />)}
-            {Array.from({ length: Math.max(0, 8 - recent.length) }, (_, i) => <div key={`g${i}`} className="ghost pop" style={{ ["--i" as string]: recent.length + i }} />)}
+            {cells.map((c) => <HomeCell key={c.i} c={c} />)}
           </div>
         )}
       </section>
 
-      {drag.state && (
-        <div className={`dragghost ${drag.state.over ? "dragghost--over" : ""}`} ref={drag.ghost} aria-hidden="true">
-          {drag.state.g.icon ? <img src={drag.state.g.icon} alt="" draggable={false} /> : <Icon name="games" size={28} />}
-        </div>
-      )}
+
 
       {!account && (
         <section className="home__row">
@@ -243,100 +279,6 @@ export function Home() {
 }
 
 /**
- * A recent game can be picked up and dropped onto the "Let's go" panel. Pointer events, not
- * HTML drag-and-drop: the window's own file drop takes those over in WebView2.
- * The picked-up icon hangs on the cursor and sways with the mouse's speed (a small spring),
- * flies back if dropped elsewhere and sinks into the panel when dropped on it.
- * A press that doesn't move more than a few pixels stays a normal click.
- */
-function useGameDrag(target: React.RefObject<HTMLElement | null>, onDrop: (g: RecentGame) => void) {
-  type Drag = { g: RecentGame; over: boolean; end: "" | "drop" | "back" };
-  const [state, setState] = useState<Drag | null>(null);
-  const ghost = useRef<HTMLDivElement | null>(null);
-  const grab = (e: React.PointerEvent, g: RecentGame) => {
-    if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
-    const sx = e.clientX;
-    const sy = e.clientY;
-    // where the card's art is, to fly back to
-    const art = (e.currentTarget as HTMLElement).querySelector(".gcard__art")?.getBoundingClientRect();
-    const home = art ? { x: art.left + art.width / 2, y: art.top + art.height / 2 } : { x: sx, y: sy };
-    let moving = false;
-    let over = false;
-    let shown = false;
-    const m = { x: sx, y: sy };
-    // springs: sideways tilt from horizontal speed, forward/back tilt from vertical speed, size
-    const sp = { rot: 0, vrot: 0, tilt: 0, vtilt: 0, scale: 0.6, vscale: 0 };
-    let last = { x: sx, y: sy };
-    let frame = 0;
-    const overPad = (x: number, y: number) => {
-      const r = target.current?.getBoundingClientRect();
-      return !!r && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
-    };
-    const tick = () => {
-      const dx = m.x - last.x;
-      const dy = m.y - last.y;
-      last = { x: m.x, y: m.y };
-      const clamp = (v: number, a: number) => Math.max(-a, Math.min(a, v));
-      const step = (v: number, vel: number, to: number, k: number, damp: number) => {
-        vel = (vel + (to - v) * k) * damp;
-        return [v + vel, vel];
-      };
-      [sp.rot, sp.vrot] = step(sp.rot, sp.vrot, clamp(dx * 1.6, 32), 0.16, 0.74);
-      [sp.tilt, sp.vtilt] = step(sp.tilt, sp.vtilt, clamp(-dy * 1.8, 34), 0.16, 0.74);
-      [sp.scale, sp.vscale] = step(sp.scale, sp.vscale, over ? 1.18 : 1, 0.2, 0.68);
-      const el = ghost.current;
-      if (el) el.style.transform = `translate(${m.x}px, ${m.y}px) perspective(420px) rotateX(${sp.tilt.toFixed(2)}deg) rotate(${sp.rot.toFixed(2)}deg) scale(${sp.scale.toFixed(3)})`;
-      frame = requestAnimationFrame(tick);
-    };
-    const move = (ev: PointerEvent) => {
-      m.x = ev.clientX;
-      m.y = ev.clientY;
-      if (!moving) {
-        if (Math.hypot(m.x - sx, m.y - sy) < 6) return;
-        moving = true;
-        document.body.classList.add("dragging");
-        frame = requestAnimationFrame(tick);
-      }
-      const now = overPad(m.x, m.y);
-      if (now !== over || !shown) {
-        over = now;
-        shown = true;
-        setState({ g, over, end: "" });
-      }
-    };
-    const finish = (ev: PointerEvent) => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", finish);
-      window.removeEventListener("pointercancel", finish);
-      document.body.classList.remove("dragging");
-      cancelAnimationFrame(frame);
-      if (!moving) return setState(null);
-      // the click that follows a drag must not open the game
-      const swallow = (c: MouseEvent) => { c.stopPropagation(); c.preventDefault(); };
-      window.addEventListener("click", swallow, { capture: true, once: true });
-      setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 0);
-      const dropped = ev.type === "pointerup" && overPad(ev.clientX, ev.clientY);
-      const el = ghost.current;
-      if (el) {
-        // last flight: into the panel, or back to its card
-        el.style.transition = "transform .32s cubic-bezier(.3,1.3,.5,1), opacity .32s ease";
-        el.style.transform = dropped
-          ? `translate(${m.x}px, ${m.y}px) rotate(12deg) scale(.2)`
-          : `translate(${home.x}px, ${home.y}px) rotate(0deg) scale(.9)`;
-        el.style.opacity = "0";
-      }
-      setState({ g, over: false, end: dropped ? "drop" : "back" });
-      setTimeout(() => setState(null), 330);
-      if (dropped) onDrop(g);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", finish);
-    window.addEventListener("pointercancel", finish);
-  };
-  return { state, grab, ghost };
-}
-
-/**
  * The glow in the play panel drifts after the mouse, and the blocks lean away from it a little.
  * Smoothed with requestAnimationFrame and written to CSS variables, so React doesn't re-render.
  */
@@ -352,8 +294,9 @@ function usePointerGlow(enabled: boolean) {
     const tick = () => {
       cur.x += (target.x - cur.x) * 0.09;
       cur.y += (target.y - cur.y) * 0.09;
-      el.style.setProperty("--mx", `${(cur.x * 100).toFixed(2)}%`);
-      el.style.setProperty("--my", `${(cur.y * 100).toFixed(2)}%`);
+      // the glow moves by transform only (no layout, no repaint of the panel)
+      el.style.setProperty("--gx", `${(cur.x * el.clientWidth).toFixed(1)}px`);
+      el.style.setProperty("--gy", `${(cur.y * el.clientHeight).toFixed(1)}px`);
       el.style.setProperty("--px", (cur.x - 0.5).toFixed(3));
       el.style.setProperty("--py", (cur.y - 0.5).toFixed(3));
       frame = Math.abs(target.x - cur.x) + Math.abs(target.y - cur.y) > 0.0005 ? requestAnimationFrame(tick) : 0;
@@ -385,4 +328,50 @@ function plainGame(text: string): number | null {
   if (/privateServerLinkCode|gameInstanceId|share\?|share-links|linkCode|accessCode/i.test(s)) return null;
   const m = s.match(/roblox\.com\/games\/(\d+)/i) ?? s.match(/placeId=(\d+)/i);
   return m ? Number(m[1]) : null;
+}
+
+type Cell = { i: number; pin: boolean; game?: RecentGame; folder?: Folder };
+
+/**
+ * One place on the Home row. Drop a game here and it takes the place (pinned); hold it still
+ * over a game or folder for a moment and it goes in a folder instead.
+ */
+function HomeCell({ c }: { c: Cell }) {
+  const { L, settings, update } = useStore();
+  const d = useDragState();
+  const key = `slot:${c.i}`;
+  const filled = !!(c.game || c.folder);
+  useDropTarget(key, {
+    accepts: (it: DragItem) => it.from !== key,
+    merges: filled,
+    onDrop: (it, isMerge) => {
+      if (!settings) return;
+      sfx.play();
+      if (isMerge && it.kind === "game") {
+        const target = c.folder ? { folder: c.folder.id } : c.game ? { game: { placeId: c.game.placeId, name: c.game.name, icon: c.game.icon }, slot: c.i } : null;
+        if (target) {
+          const p = merge(settings, target, it, L);
+          if (p.folders) {
+            const { folder: _made, ...patch } = p;
+            void update(patch, { label: c.folder ? L(`«${it.game.name}» в папке «${c.folder.name}»`, `"${it.game.name}" is in "${c.folder.name}"`) : L("Папка готова", "Folder made") });
+            return;
+          }
+        }
+      }
+      const what = it.kind === "game" ? it.game.name : it.name;
+      void update(placeAt(settings, c.i, it), { label: L(`«${what}» на главной`, `"${what}" is on Home`) });
+    },
+  });
+  const over = d?.over === key;
+  return (
+    <div className={`hcell ${over ? (d!.merge ? "hcell--merge" : "hcell--over") : ""} ${d && !d.end ? "hcell--live" : ""}`} data-drop={key}>
+      {c.folder ? (
+        <FolderCard f={c.folder} i={c.i} from={key} drop={false} />
+      ) : c.game ? (
+        <GameCard g={c.game} i={c.i} from={c.pin ? key : undefined} pinned={c.pin} />
+      ) : (
+        <div className="ghost pop" style={{ ["--i" as string]: c.i }} />
+      )}
+    </div>
+  );
 }

@@ -43,56 +43,95 @@ fn safe_name(name: &str) -> String {
     if t.is_empty() { "Roblox game".into() } else { t.chars().take(60).collect() }
 }
 
-#[tauri::command]
-pub async fn create_shortcut(place_id: u64, name: String, universe_id: Option<u64>) -> Res<String> {
-    let dir = desktop().ok_or("Не нашёл рабочий стол")?;
+/// The game's icon as an .ico in AniBlox's folder (downloaded once): for shortcuts and the taskbar menu.
+pub async fn game_icon_ico(place_id: u64, universe_id: Option<u64>) -> Option<std::path::PathBuf> {
     let icons = data_dir().join("Shortcuts");
-    std::fs::create_dir_all(&icons).ctx("Папка значков")?;
+    std::fs::create_dir_all(&icons).ok()?;
     let ico_path = icons.join(format!("{place_id}.ico"));
-
+    if ico_path.exists() {
+        return Some(ico_path);
+    }
     // the game's icon, 256×256
     let client = crate::deploy::http();
     let universe = match universe_id {
         Some(u) if u > 0 => Some(u),
         _ => crate::games::game_info(place_id).await.ok().map(|g| g.universe_id),
-    };
-    if let Some(u) = universe {
-        let url: Option<String> = async {
-            let v: serde_json::Value = client
-                .get(format!("https://thumbnails.roblox.com/v1/games/icons?universeIds={u}&size=256x256&format=Png&isCircular=false"))
-                .timeout(Duration::from_secs(10))
-                .send()
-                .await
-                .ok()?
-                .json()
-                .await
-                .ok()?;
-            v["data"][0]["imageUrl"].as_str().map(String::from)
-        }
-        .await;
-        if let Some(url) = url {
-            if let Ok(resp) = client.get(url).timeout(Duration::from_secs(15)).send().await {
-                if let Ok(bytes) = resp.bytes().await {
-                    if bytes.starts_with(b"\x89PNG") {
-                        let _ = std::fs::write(&ico_path, png_to_ico(&bytes));
-                    }
-                }
-            }
-        }
+    }?;
+    let v: serde_json::Value = client
+        .get(format!("https://thumbnails.roblox.com/v1/games/icons?universeIds={universe}&size=256x256&format=Png&isCircular=false"))
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await
+        .ok()?
+        .json()
+        .await
+        .ok()?;
+    let url = v["data"][0]["imageUrl"].as_str()?.to_string();
+    let bytes = client.get(url).timeout(Duration::from_secs(15)).send().await.ok()?.bytes().await.ok()?;
+    if !bytes.starts_with(b"\x89PNG") {
+        return None;
     }
+    std::fs::write(&ico_path, png_to_ico(&bytes)).ok()?;
+    Some(ico_path)
+}
 
+/// An internet shortcut (.url) that starts the game through roblox:// (so through AniBlox).
+pub fn url_shortcut(place_id: u64, ico: Option<&std::path::Path>) -> Vec<u8> {
     let mut text = format!("[InternetShortcut]\r\nURL=roblox://experiences/start?placeId={place_id}\r\n");
-    if ico_path.exists() {
-        text.push_str(&format!("IconIndex=0\r\nIconFile={}\r\n", ico_path.display()));
+    if let Some(ico) = ico {
+        text.push_str(&format!("IconIndex=0\r\nIconFile={}\r\n", ico.display()));
     }
     // UTF-16 with BOM: Windows reads it correctly even with non-Latin user names in the path
     let mut bytes = vec![0xFF, 0xFE];
     for u in text.encode_utf16() {
         bytes.extend_from_slice(&u.to_le_bytes());
     }
-    let file = dir.join(format!("{}.url", safe_name(&name)));
-    std::fs::write(&file, bytes).ctx("Не удалось создать ярлык")?;
+    bytes
+}
+
+pub fn shortcut_file_name(name: &str) -> String {
+    format!("{}.url", safe_name(name))
+}
+
+#[tauri::command]
+pub async fn create_shortcut(place_id: u64, name: String, universe_id: Option<u64>) -> Res<String> {
+    let dir = desktop().ok_or("Не нашёл рабочий стол")?;
+    std::fs::create_dir_all(data_dir().join("Shortcuts")).ctx("Папка значков")?;
+    let ico = game_icon_ico(place_id, universe_id).await;
+    let file = dir.join(shortcut_file_name(&name));
+    std::fs::write(&file, url_shortcut(place_id, ico.as_deref())).ctx("Не удалось создать ярлык")?;
     Ok(file.to_string_lossy().into_owned())
+}
+
+/// A game carried out of the window (the mouse button still held): Windows takes over the drag.
+/// Let go in Discord or a text field: the game's link; on the desktop or in a folder: its shortcut.
+#[tauri::command]
+pub async fn drag_out_game(window: tauri::WebviewWindow, place_id: u64, name: String, universe_id: Option<u64>) -> Res<bool> {
+    // the icon only if it's already here: the drag can't wait for a download (it gets fetched for next time)
+    let cached = data_dir().join("Shortcuts").join(format!("{place_id}.ico"));
+    let ico = cached.exists().then_some(cached);
+    if ico.is_none() {
+        tauri::async_runtime::spawn(async move {
+            let _ = game_icon_ico(place_id, universe_id).await;
+        });
+    }
+    #[cfg(windows)]
+    {
+        let (tx, rx) = std::sync::mpsc::channel::<bool>();
+        let hwnd = window.hwnd().map(|h| h.0 as isize).ctx("Перетаскивание")?;
+        window
+            .run_on_main_thread(move || {
+                // the drag is modal here, on the window's own thread, until the mouse is let go
+                let _ = tx.send(crate::dragout::start(hwnd, place_id, &name, ico.as_deref()));
+            })
+            .ctx("Перетаскивание")?;
+        return Ok(tauri::async_runtime::spawn_blocking(move || rx.recv().unwrap_or(false)).await.unwrap_or(false));
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        Ok(false)
+    }
 }
 
 #[cfg(test)]

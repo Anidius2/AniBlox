@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { api, hopServer, type HistoryEntry, type Session } from "../api";
 import { Icon } from "../components/Icon";
 import { useStore } from "../store";
+import { Gallery } from "./Gallery";
 
 function duration(sec: number, ru: boolean): string {
   const m = Math.max(1, Math.round(sec / 60));
@@ -19,7 +20,11 @@ export function Activity() {
   const { L, lang, fail, toast, confirm, settings, update } = useStore();
   const [session, setSession] = useState<Session | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [view, setView] = useState<"stats" | "shots">(() => (sessionStorage.getItem("aniblox.activityView") === "shots" ? "shots" : "stats"));
+  useEffect(() => sessionStorage.setItem("aniblox.activityView", view), [view]);
   const [now, setNow] = useState(Date.now() / 1000);
+  // a long history is shown in pieces: hundreds of rows at once made the page stutter on the way in
+  const [shown, setShown] = useState(20);
   const ru = lang === "ru";
 
   const loadHistory = useCallback(() => void api.history().then(setHistory).catch(fail), [fail]);
@@ -60,10 +65,15 @@ export function Activity() {
 
   return (
     <div className="page">
-      <div className="headline">
+      <div className="headline headline--row">
         <h1>{L("Активность", "Activity")}</h1>
+        <div className="seg">
+          <button className={`seg__btn ${view === "stats" ? "seg__btn--on" : ""}`} onClick={() => setView("stats")}>{L("Статистика", "Stats")}</button>
+          <button className={`seg__btn ${view === "shots" ? "seg__btn--on" : ""}`} onClick={() => setView("shots")}><Icon name="star" size={13} /> {L("Скриншоты", "Screenshots")}</button>
+        </div>
       </div>
 
+      {view === "shots" ? <Gallery history={history} /> : <>
       <div className="agrid">
         <section className={`now ${live ? "now--live" : ""}`}>
           {live ? (
@@ -125,9 +135,9 @@ export function Activity() {
           <p className="empty">{L("Пока пусто. История пишется, когда играешь через AniBlox.", "Empty for now. It fills up as you play through AniBlox.")}</p>
         ) : (
           <div className="hist">
-            {history.map((h, i) => (
+            {history.slice(0, shown).map((h, i) => (
               <div key={`${h.jobId}-${h.start}-${i}`} className="hrow">
-                <div className="hrow__art">{h.icon ? <img src={h.icon} alt="" /> : null}</div>
+                <div className="hrow__art">{h.icon ? <img src={h.icon} alt="" loading="lazy" decoding="async" /> : null}</div>
                 <div className="hrow__main">
                   <span className="strong ellipsis">{h.name || `Place ${h.placeId}`}</span>
                   <span className="muted small ellipsis">{when(h.start, lang)} · {duration(h.end - h.start, ru)}{h.location ? ` · ${h.location}` : ""}</span>
@@ -136,9 +146,13 @@ export function Activity() {
                 <button className="btn" onClick={() => void api.launch(String(h.placeId)).catch(fail)}><Icon name="play" size={14} /> {L("Играть", "Play")}</button>
               </div>
             ))}
+            {history.length > shown && (
+              <button className="btn btn--ghost hist__more" onClick={() => setShown((n) => n + 40)}>{L(`Показать ещё (${history.length - shown})`, `Show more (${history.length - shown})`)}</button>
+            )}
           </div>
         )}
       </section>
+      </>}
     </div>
   );
 }
@@ -159,9 +173,12 @@ function Stats({ history }: { history: HistoryEntry[] }) {
   const maxDay = Math.max(1, ...days.map((x) => x.sec));
   const byGame = new Map<number, { name: string; icon: string; sec: number }>();
   for (const h of history) {
-    const g = byGame.get(h.placeId) ?? { name: h.name || `Place ${h.placeId}`, icon: h.icon, sec: 0 };
+    // one game can have several places (lobby, matches): count them as one game
+    const key = h.universeId || h.rootPlaceId || h.placeId;
+    const g = byGame.get(key) ?? { name: h.name || `Place ${h.placeId}`, icon: h.icon, sec: 0 };
     g.sec += Math.max(0, h.end - h.start);
-    byGame.set(h.placeId, g);
+    if (!g.icon && h.icon) g.icon = h.icon;
+    byGame.set(key, g);
   }
   const top = [...byGame.values()].sort((a, b) => b.sec - a.sec).slice(0, 5);
   const maxGame = Math.max(1, top[0]?.sec ?? 1);
@@ -183,8 +200,8 @@ function Stats({ history }: { history: HistoryEntry[] }) {
       </div>
       <div className="tile stat">
         <span className="eyebrow">{L("Больше всего", "Most played")}</span>
-        {top.map((g) => (
-          <div key={g.name} className="topg">
+        {top.map((g, i) => (
+          <div key={i} className="topg">
             <div className="topg__art">{g.icon && <img src={g.icon} alt="" />}</div>
             <div className="topg__main">
               <div className="row"><span className="strong ellipsis grow">{g.name}</span><span className="muted small">{duration(g.sec, ru)}</span></div>
