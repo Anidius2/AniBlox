@@ -446,7 +446,7 @@ async fn install(app: &AppHandle, url: &str) -> Res<()> {
     let mut bytes: Vec<u8> = Vec::with_capacity(total as usize);
     report("download", 0, total);
     let mut last = std::time::Instant::now();
-    while let Some(chunk) = resp.chunk().await.ctx("Загрузка оборвалась")? {
+    while let Some(chunk) = tokio::time::timeout(std::time::Duration::from_secs(20), resp.chunk()).await.map_err(|_| "Загрузка зависла — проверь интернет".to_string())?.ctx("Загрузка оборвалась")? {
         bytes.extend_from_slice(&chunk);
         if last.elapsed() > std::time::Duration::from_millis(120) {
             report("download", bytes.len() as u64, total);

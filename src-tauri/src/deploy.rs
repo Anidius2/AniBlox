@@ -127,20 +127,35 @@ pub async fn latest(client: &reqwest::Client, channel: &str) -> Res<ClientVersio
     Err(format!("Не удалось узнать версию Roblox: {last}"))
 }
 
-async fn pick_mirror(client: &reqwest::Client) -> Res<&'static str> {
+/// All mirrors asked at once; the ones that answer come back fastest first.
+/// The first mirror in the list used to win even when it crawled from this country.
+async fn rank_mirrors(client: &reqwest::Client) -> Res<Vec<&'static str>> {
+    let mut probes = tokio::task::JoinSet::new();
     for m in MIRRORS {
-        let ok = client
-            .get(format!("{m}/versionStudio"))
-            .timeout(Duration::from_secs(8))
-            .send()
-            .await
-            .map(|r| r.status().is_success())
-            .unwrap_or(false);
-        if ok {
-            return Ok(m);
+        let client = client.clone();
+        probes.spawn(async move {
+            let started = std::time::Instant::now();
+            let ok = client
+                .get(format!("{m}/versionStudio"))
+                .timeout(Duration::from_secs(8))
+                .send()
+                .await
+                .map(|r| r.status().is_success())
+                .unwrap_or(false);
+            (ok, *m, started.elapsed())
+        });
+    }
+    let mut found = Vec::new();
+    while let Some(r) = probes.join_next().await {
+        if let Ok((true, m, t)) = r {
+            found.push((t, m));
         }
     }
-    Err("Серверы загрузки Roblox недоступны. Проверь интернет.".into())
+    found.sort_by_key(|(t, _)| *t);
+    if found.is_empty() {
+        return Err("Серверы загрузки Roblox недоступны. Проверь интернет.".into());
+    }
+    Ok(found.into_iter().map(|(_, m)| m).collect())
 }
 
 #[derive(Clone, Debug)]
@@ -178,28 +193,52 @@ fn md5_of(path: &Path) -> Option<String> {
     Some(hex::encode(hasher.finalize()))
 }
 
-async fn download(client: &reqwest::Client, url: &str, pkg: &Package, dest: &Path, done: &AtomicU64) -> Res<()> {
+/// A connection that sends nothing for this long is dropped and the file is asked from another mirror.
+const STALL: Duration = Duration::from_secs(15);
+/// After this warm-up a download slower than MIN_SPEED moves to another mirror.
+const WARMUP: Duration = Duration::from_secs(12);
+const MIN_SPEED: u64 = 48 * 1024;
+
+/// `mirrors` are tried in turn: a stalled or crawling connection no longer holds the whole install.
+async fn download(client: &reqwest::Client, mirrors: &[String], pkg: &Package, dest: &Path, done: &AtomicU64) -> Res<()> {
     let mut last_err = String::new();
-    for attempt in 0..3 {
+    let tries = (mirrors.len() * 2).clamp(3, 6);
+    for attempt in 0..tries {
         if attempt > 0 {
-            tokio::time::sleep(Duration::from_secs(2)).await;
+            tokio::time::sleep(Duration::from_millis(700)).await;
         }
+        let url = format!("{}-{}", mirrors[attempt % mirrors.len()], pkg.name);
         let mut counted = 0u64;
         let tmp = dest.with_extension("part");
         // streamed straight to disk with the hash computed on the way: little memory use
         let result: Res<String> = async {
             use tokio::io::AsyncWriteExt;
-            let mut resp = client.get(url).send().await.ctx("Загрузка")?;
+            let mut resp = tokio::time::timeout(STALL, client.get(&url).send())
+                .await
+                .map_err(|_| "сервер не отвечает".to_string())?
+                .ctx("Загрузка")?;
             if !resp.status().is_success() {
                 return Err(format!("код {}", resp.status().as_u16()));
             }
-            let mut file = tokio::fs::File::create(&tmp).await.ctx("Запись загрузки")?;
+            let file = tokio::fs::File::create(&tmp).await.ctx("Запись загрузки")?;
+            let mut file = tokio::io::BufWriter::with_capacity(1 << 20, file);
             let mut hasher = Md5::new();
-            while let Some(chunk) = resp.chunk().await.ctx("Загрузка")? {
+            let started = std::time::Instant::now();
+            loop {
+                let chunk = tokio::time::timeout(STALL, resp.chunk())
+                    .await
+                    .map_err(|_| "загрузка зависла".to_string())?
+                    .ctx("Загрузка")?;
+                let Some(chunk) = chunk else { break };
                 hasher.update(&chunk);
                 file.write_all(&chunk).await.ctx("Запись загрузки")?;
                 counted += chunk.len() as u64;
                 done.fetch_add(chunk.len() as u64, Ordering::Relaxed);
+                let secs = started.elapsed();
+                // the last try keeps going whatever the speed: slow is better than nothing
+                if attempt + 1 < tries && secs > WARMUP && counted < pkg.packed && counted / secs.as_secs().max(1) < MIN_SPEED {
+                    return Err("слишком медленно".into());
+                }
             }
             file.flush().await.ctx("Запись загрузки")?;
             Ok(hex::encode(hasher.finalize()))
@@ -280,19 +319,29 @@ pub async fn ensure(settings: &Settings, force: bool, report: Report<'_>) -> Res
         return Ok(current.unwrap_or_default());
     }
 
-    let mirror = pick_mirror(&client).await?;
-    let base = format!("{mirror}/channel/common/{guid}");
-    let manifest = client
-        .get(format!("{base}-rbxPkgManifest.txt"))
-        .timeout(Duration::from_secs(20))
-        .send()
-        .await
-        .ctx("Список пакетов")?
-        .error_for_status()
-        .ctx("Список пакетов")?
-        .text()
-        .await
-        .ctx("Список пакетов")?;
+    let mirrors = rank_mirrors(&client).await?;
+    let bases: Arc<Vec<String>> = Arc::new(mirrors.iter().map(|m| format!("{m}/channel/common/{guid}")).collect());
+    let mut manifest = Err(String::new());
+    for base in bases.iter() {
+        manifest = async {
+            client
+                .get(format!("{base}-rbxPkgManifest.txt"))
+                .timeout(Duration::from_secs(20))
+                .send()
+                .await
+                .ctx("Список пакетов")?
+                .error_for_status()
+                .ctx("Список пакетов")?
+                .text()
+                .await
+                .ctx("Список пакетов")
+        }
+        .await;
+        if manifest.is_ok() {
+            break;
+        }
+    }
+    let manifest = manifest?;
     // only packages with a known folder: the manifest also lists RobloxPlayerInstaller.exe,
     // which AniBlox replaces and doesn't need
     let packages: Vec<Package> = parse_manifest(&manifest)?
@@ -311,9 +360,9 @@ pub async fn ensure(settings: &Settings, force: bool, report: Report<'_>) -> Res
     let total: u64 = packages.iter().map(|p| p.packed).sum::<u64>().max(1);
     let done = Arc::new(AtomicU64::new(0));
 
-    // downloads: 3 at a time — enough to fill the connection without choking a weak PC
+    // several at a time: one slow package no longer holds up the rest
     report("download", Some(0.0));
-    let sem = Arc::new(tokio::sync::Semaphore::new(3));
+    let sem = Arc::new(tokio::sync::Semaphore::new(6));
     let mut tasks = Vec::new();
     for pkg in packages.clone() {
         let dest = cache.join(&pkg.md5);
@@ -321,10 +370,10 @@ pub async fn ensure(settings: &Settings, force: bool, report: Report<'_>) -> Res
             done.fetch_add(pkg.packed, Ordering::Relaxed);
             continue;
         }
-        let (client, sem, done, url) = (client.clone(), sem.clone(), done.clone(), format!("{base}-{}", pkg.name));
+        let (client, sem, done, bases) = (client.clone(), sem.clone(), done.clone(), bases.clone());
         tasks.push(tokio::spawn(async move {
             let _permit = sem.acquire().await;
-            download(&client, &url, &pkg, &dest, &done).await
+            download(&client, &bases, &pkg, &dest, &done).await
         }));
     }
     let watcher = {

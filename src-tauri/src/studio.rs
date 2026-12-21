@@ -249,7 +249,7 @@ async fn install(app: &AppHandle) -> Res<()> {
             let total = resp.content_length().unwrap_or(0);
             let mut file = tokio::fs::File::create(&dest).await.ctx("Запись")?;
             let (mut done, mut head) = (0u64, Vec::new());
-            while let Some(chunk) = resp.chunk().await.ctx("Загрузка")? {
+            while let Some(chunk) = tokio::time::timeout(std::time::Duration::from_secs(20), resp.chunk()).await.map_err(|_| "загрузка зависла".to_string())?.ctx("Загрузка")? {
                 if head.len() < 2 {
                     head.extend_from_slice(&chunk[..chunk.len().min(2)]);
                 }
