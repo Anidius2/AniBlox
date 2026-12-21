@@ -479,8 +479,8 @@ struct UpdateProgress {
     error: Option<String>,
 }
 
-/// Downloads the installer (reporting progress to the update window), then runs it in passive
-/// mode and starts AniBlox again; AniBlox closes so the installer can replace it.
+/// Downloads the installer (reporting progress to the update window), then hands it to the
+/// update window (selfupdate.rs); AniBlox closes so the installer can replace it.
 #[tauri::command]
 pub async fn install_app_update(app: AppHandle, url: String) -> Res<()> {
     let r = install(&app, &url).await;
@@ -519,7 +519,13 @@ async fn install(app: &AppHandle, url: &str) -> Res<()> {
     // a moment for the window to show the last step
     tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
 
-    // the installer runs in passive mode (a progress bar, no questions), then AniBlox starts again
+    // AniBlox's own update window (a copy of AniBlox in Temp) installs it silently and starts the
+    // new version; if that copy can't start, the installer runs on its own in passive mode
+    let version = app_update_found().map(|u| u.version).unwrap_or_default();
+    if crate::selfupdate::start(&file, &version) {
+        app.exit(0);
+        return Ok(());
+    }
     let me = std::env::current_exe().ctx("Обновление")?;
     let script = format!("start \"\" /wait \"{}\" /P & start \"\" \"{}\"", file.display(), me.display());
     let mut cmd = std::process::Command::new("cmd");

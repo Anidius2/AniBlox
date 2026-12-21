@@ -180,6 +180,38 @@ pub fn copy_text(text: &str) -> Res<()> {
     }
 }
 
+/// Text on the clipboard, for "Paste" in AniBlox's own menu of text fields.
+#[tauri::command]
+pub fn clipboard_text() -> Option<String> {
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::Foundation::HGLOBAL;
+        use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+        use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+        use windows::Win32::System::Ole::CF_UNICODETEXT;
+        OpenClipboard(None).ok()?;
+        let text = (|| {
+            let h = GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?;
+            let mem = HGLOBAL(h.0);
+            let ptr = GlobalLock(mem) as *const u16;
+            if ptr.is_null() {
+                return None;
+            }
+            let mut len = 0;
+            while *ptr.add(len) != 0 {
+                len += 1;
+            }
+            let s = String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len));
+            let _ = GlobalUnlock(mem);
+            Some(s)
+        })();
+        let _ = CloseClipboard();
+        text
+    }
+    #[cfg(not(windows))]
+    None
+}
+
 /// Mutes or unmutes the sounds of one Roblox process in the Windows volume mixer.
 /// Returns how many of its sound sessions were found (0 = it hasn't played anything yet).
 pub fn set_mute_for(pid: u32, mute: bool) -> usize {

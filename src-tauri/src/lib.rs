@@ -23,6 +23,7 @@ mod avatar;
 mod hooks;
 mod wishlist;
 mod net;
+mod selfupdate;
 mod settings;
 mod shell;
 mod studio;
@@ -152,6 +153,7 @@ pub fn run() {
             auth::remove_account,
             games::search_games,
             shell::create_shortcut,
+            shell::clipboard_text,
             shell::drag_out_game,
             rsettings::roblox_settings_get,
             rsettings::roblox_settings_set,

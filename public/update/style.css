@@ -1,0 +1,106 @@
+/* AniBlox update window — the same look as AniBlox Setup: tilted cubes, keycap buttons. */
+@font-face { font-family: "Unbounded"; font-weight: 800; src: url(../uninstall/fonts/unbounded-latin-800-normal.woff2) format("woff2"); unicode-range: U+0000-00FF, U+2000-206F; }
+@font-face { font-family: "Unbounded"; font-weight: 800; src: url(../uninstall/fonts/unbounded-cyrillic-800-normal.woff2) format("woff2"); unicode-range: U+0400-04FF; }
+@font-face { font-family: "Manrope"; font-weight: 600; src: url(../uninstall/fonts/manrope-latin-600-normal.woff2) format("woff2"); unicode-range: U+0000-00FF, U+2000-206F; }
+@font-face { font-family: "Manrope"; font-weight: 600; src: url(../uninstall/fonts/manrope-cyrillic-600-normal.woff2) format("woff2"); unicode-range: U+0400-04FF; }
+@font-face { font-family: "Manrope"; font-weight: 700; src: url(../uninstall/fonts/manrope-latin-700-normal.woff2) format("woff2"); unicode-range: U+0000-00FF, U+2000-206F; }
+@font-face { font-family: "Manrope"; font-weight: 700; src: url(../uninstall/fonts/manrope-cyrillic-700-normal.woff2) format("woff2"); unicode-range: U+0400-04FF; }
+
+:root {
+  --bg: #050505; --side: #0b0b0b; --panel: #141414; --line: #262626; --text: #f2f2f2; --muted: #9a9a9a;
+  --accent: #e8e8e8; --hi: #ffffff; --deep: #777; --on: #0a0a0a; --glow: rgba(255,255,255,.18); --danger: #f43f5e; --ok: #4ade80;
+  --ease: cubic-bezier(.2,.8,.2,1); --spring: cubic-bezier(.34,1.56,.64,1);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font: 600 14px "Manrope", system-ui, sans-serif; -webkit-font-smoothing: antialiased; user-select: none; cursor: default; }
+button { font: inherit; color: inherit; }
+
+.app { height: 100%; display: flex; flex-direction: column; border: 1px solid var(--line); background: radial-gradient(70% 45% at 50% 30%, rgba(255,255,255,.07), transparent 70%), var(--bg); }
+
+/* ---------- title bar ---------- */
+.bar { height: 44px; flex-shrink: 0; display: flex; align-items: center; gap: 2px; padding-left: 14px; }
+.bar__brand { display: flex; align-items: center; gap: 9px; margin-right: auto; font: 800 12px "Unbounded", sans-serif; color: var(--muted); letter-spacing: .2px; }
+.mark { --s: 15px; width: var(--s); height: var(--s); display: inline-grid; grid-template-columns: 1fr 1fr; gap: 1.5px; transform: rotate(-8deg); }
+.mark i { border-radius: 28%; background: var(--accent); }
+.mark i:nth-child(2) { background: var(--hi); transform: translate(18%, -18%); }
+.mark i:nth-child(4) { background: var(--deep); }
+.bar__btn { width: 44px; height: 44px; border: 0; background: transparent; display: grid; place-items: center; color: var(--muted); cursor: pointer; transition: background .15s, color .15s; }
+.bar__btn svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.4; }
+.bar__btn:hover { background: var(--panel); color: var(--text); }
+.bar__btn--x:hover { background: #c42b1c; color: #fff; }
+.app[data-state="installing"] .bar__btn--x { opacity: .3; pointer-events: none; }
+
+/* ---------- the cubes ---------- */
+.stage { position: relative; flex: 0 0 210px; display: grid; place-items: center; }
+.glow { position: absolute; width: 260px; height: 260px; border-radius: 50%; background: radial-gradient(var(--glow), transparent 65%); opacity: .55; transition: opacity .6s, transform .8s var(--ease); pointer-events: none; }
+.cubes { --s: 128px; position: relative; width: var(--s); height: var(--s); display: grid; grid-template-columns: 1fr 1fr; gap: calc(var(--s) * .1); transform: rotate(-8deg); }
+.cubes i { border-radius: 28%; background: var(--accent); box-shadow: 0 6px 0 rgba(0,0,0,.45), inset 0 -3px 0 rgba(0,0,0,.12); opacity: 0; animation: drop .7s var(--spring) forwards; transition: transform .5s var(--spring), background .4s, box-shadow .4s; }
+.cubes i:nth-child(1) { animation-delay: .1s; }
+.cubes i:nth-child(2) { background: var(--hi); animation-delay: .22s; }
+.cubes i:nth-child(3) { animation-delay: .34s; }
+.cubes i:nth-child(4) { background: var(--deep); animation-delay: .46s; }
+@keyframes drop { from { opacity: 0; transform: translateY(-46px) scale(.6) rotate(-20deg); } 60% { opacity: 1; } to { opacity: 1; transform: none; } }
+
+/* after the drop, the top-right cube jumps out — the AniBlox mark */
+.app.ready .cubes i { opacity: 1; animation: none; }
+.app.ready[data-state="intro"] .cubes i:nth-child(2),
+.app.ready[data-state="error"] .cubes i:nth-child(2) { transform: translate(18%, -18%); box-shadow: 0 6px 0 rgba(0,0,0,.45), 0 10px 30px -6px var(--glow); }
+.app.ready .stage:hover .cubes i:nth-child(2) { transform: translate(24%, -24%); }
+
+/* installing: the cubes hop one after another */
+.app[data-state="installing"] .cubes i { animation: hop 1.15s var(--ease) infinite; }
+.app[data-state="installing"] .cubes i:nth-child(1) { animation-delay: 0s; }
+.app[data-state="installing"] .cubes i:nth-child(2) { animation-delay: .15s; }
+.app[data-state="installing"] .cubes i:nth-child(4) { animation-delay: .3s; }
+.app[data-state="installing"] .cubes i:nth-child(3) { animation-delay: .45s; }
+@keyframes hop { 0%, 55%, 100% { transform: none; } 22% { transform: translateY(-16%) scale(1.04); } }
+.app[data-state="installing"] .glow { opacity: .9; transform: scale(1.12); animation: breathe 2.3s ease-in-out infinite; }
+@keyframes breathe { 50% { opacity: .55; transform: scale(1); } }
+
+/* done: the cube jumps out further, small cubes burst out */
+.app[data-state="done"] .cubes i:nth-child(2) { transform: translate(26%, -26%) rotate(8deg); box-shadow: 0 6px 0 rgba(0,0,0,.45), 0 14px 40px -6px rgba(255,255,255,.35); }
+.app[data-state="done"] .glow { opacity: 1; transform: scale(1.2); }
+.burst { position: absolute; inset: 0; pointer-events: none; }
+.burst i { position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; border-radius: 28%; background: var(--accent); opacity: 0; animation: fly .9s var(--ease) forwards; }
+@keyframes fly { 0% { opacity: 1; transform: translate(-50%, -50%) scale(.4); } 100% { opacity: 0; transform: translate(calc(-50% + var(--x)), calc(-50% + var(--y))) rotate(var(--r)) scale(1); } }
+
+.app[data-state="error"] .cubes { animation: shake .45s var(--ease); }
+@keyframes shake { 20% { translate: -7px 0; } 40% { translate: 6px 0; } 60% { translate: -4px 0; } 80% { translate: 2px 0; } }
+
+/* ---------- text and actions ---------- */
+.panel { flex: 1; display: flex; flex-direction: column; align-items: center; text-align: center; padding: 0 34px 26px; }
+h1 { margin: 0; font: 800 30px/1.1 "Unbounded", sans-serif; letter-spacing: -.4px; }
+.sub { margin: 8px 0 0; color: var(--muted); font-size: 14px; }
+.chips { display: flex; gap: 6px; margin-top: 14px; min-height: 24px; }
+.chip { white-space: nowrap; font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 99px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); }
+.chip--hi { color: var(--text); }
+.swap { animation: swapIn .45s var(--ease); }
+@keyframes swapIn { from { opacity: 0; transform: translateY(8px); } }
+
+.act { margin-top: auto; width: 100%; display: flex; gap: 10px; }
+.btn { --depth: 4px; flex: 1; position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 9px; padding: 13px 18px; border: 0; border-radius: 13px; background: var(--accent); color: var(--on); font: 700 15px "Manrope", sans-serif; cursor: pointer; box-shadow: 0 var(--depth) 0 #6b6b6b, 0 12px 30px -12px var(--glow); transition: transform .14s var(--ease), box-shadow .14s var(--ease), filter .2s, opacity .3s; }
+.btn:hover { filter: brightness(1.07); transform: translateY(-1px); }
+.btn:active { transform: translateY(var(--depth)); box-shadow: 0 0 0 #6b6b6b; }
+.btn--big { --depth: 5px; padding: 16px 20px; font-size: 16px; border-radius: 15px; }
+.btn--ghost { flex: 0 0 auto; background: var(--panel); color: var(--text); border: 1px solid var(--line); box-shadow: 0 var(--depth) 0 var(--line); }
+.btn--ghost:active { box-shadow: 0 0 0 var(--line); }
+.btn svg { width: 18px; height: 18px; fill: currentColor; }
+
+.progress { width: 100%; margin-top: auto; display: none; }
+.progress__track { height: 12px; border-radius: 99px; background: var(--panel); border: 1px solid var(--line); overflow: hidden; padding: 2px; }
+.progress__fill { height: 100%; width: 0%; border-radius: 99px; background: linear-gradient(90deg, #bdbdbd, #fff); box-shadow: 0 0 14px rgba(255,255,255,.35); transition: width .3s linear; position: relative; overflow: hidden; }
+.progress__fill::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255,255,255,.7), transparent); transform: translateX(-100%); animation: shine 1.3s linear infinite; }
+@keyframes shine { to { transform: translateX(100%); } }
+.progress__row { display: flex; justify-content: space-between; margin-top: 10px; font-size: 13px; color: var(--muted); }
+.progress__row span:last-child { color: var(--text); font-variant-numeric: tabular-nums; }
+.app[data-state="installing"] .act, .app[data-state="done"] .act { display: none; }
+.app[data-state="installing"] .progress { display: block; animation: swapIn .4s var(--ease); }
+
+.note { margin: 14px 0 0; min-height: 18px; font-size: 12px; color: var(--muted); line-height: 1.45; }
+.note--warn { color: #fbbf24; }
+.note--err { color: var(--danger); }
+
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+.sub:empty { display: none; }
+.app[data-state="error"] .btn--big { padding: 14px 16px; font-size: 15px; white-space: nowrap; }

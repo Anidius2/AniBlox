@@ -247,10 +247,29 @@ pub fn accounts() -> Accounts {
     summary(&load())
 }
 
+/// Windows 11 paints the title bar and border of the sign-in window in the launcher's colours:
+/// [panel, text, line] as [r, g, b]. Older Windows ignore it and keep the dark/light title bar.
+fn paint_frame(w: &tauri::WebviewWindow, f: &[Vec<u8>]) {
+    #[cfg(windows)]
+    if let Ok(hwnd) = w.hwnd() {
+        use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR};
+        let colorref = |c: &Vec<u8>| -> u32 { c.first().copied().unwrap_or(0) as u32 | (c.get(1).copied().unwrap_or(0) as u32) << 8 | (c.get(2).copied().unwrap_or(0) as u32) << 16 };
+        for (attr, c) in [(DWMWA_CAPTION_COLOR, f.first()), (DWMWA_TEXT_COLOR, f.get(1)), (DWMWA_BORDER_COLOR, f.get(2))] {
+            let Some(c) = c.filter(|c| c.len() == 3) else { continue };
+            let v = colorref(c);
+            unsafe {
+                let _ = DwmSetWindowAttribute(windows::Win32::Foundation::HWND(hwnd.0), attr, &v as *const u32 as *const core::ffi::c_void, 4);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (w, f);
+}
+
 /// Opens roblox.com/login in a private window; a new account is added (or an existing one renewed)
 /// and becomes active. Async: on Windows a window built in a synchronous command deadlocks.
 #[tauri::command]
-pub async fn login(app: AppHandle) -> Res<()> {
+pub async fn login(app: AppHandle, frame: Option<Vec<Vec<u8>>>) -> Res<()> {
     if let Some(w) = app.get_webview_window("login") {
         let _ = w.set_focus();
         return Ok(());
@@ -262,8 +281,15 @@ pub async fn login(app: AppHandle) -> Res<()> {
         .center()
         // private mode: nothing of this window stays on disk, and every login starts clean
         .incognito(true)
+        .theme(Some(match frame.as_ref().and_then(|f| f.first()) {
+            Some(c) if c.len() == 3 && (c[0] as u32 * 299 + c[1] as u32 * 587 + c[2] as u32 * 114) / 1000 > 140 => tauri::Theme::Light,
+            _ => tauri::Theme::Dark,
+        }))
         .build()
         .ctx("Не удалось открыть окно входа")?;
+    if let Some(f) = &frame {
+        paint_frame(&win, f);
+    }
     let app2 = app.clone();
     // cookies can't be read inside a command on Windows (deadlock), so a thread polls them
     std::thread::spawn(move || {

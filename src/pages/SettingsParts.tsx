@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, type AppUpdate, type NetReport, type RobloxSettings } from "../api";
+import { ColorPick } from "../components/ColorPick";
 import { Icon } from "../components/Icon";
 import { useStore } from "../store";
 import { sfx } from "../sfx";
@@ -35,10 +36,9 @@ export function ThemeEditor() {
               {PALETTE.map((p) => (
                 <button key={p} className={`dotc ${c.accent.toLowerCase() === p ? "dotc--on" : ""}`} style={{ background: p }} aria-label={p} onClick={() => set({ accent: p })} />
               ))}
-              <label className="dotc dotc--custom" title={L("Любой цвет", "Any colour")}>
-                <input type="color" value={c.accent || "#a855f7"} onChange={(e) => set({ accent: e.target.value })} />
+              <ColorPick className="dotc dotc--custom" title={L("Любой цвет", "Any colour")} value={c.accent || "#a855f7"} onChange={(v) => set({ accent: v })}>
                 <Icon name="plus" size={14} />
-              </label>
+              </ColorPick>
             </div>
           </div>
           <div className="themeed__row">
@@ -49,10 +49,9 @@ export function ThemeEditor() {
                   {!p && <span className="small muted">A</span>}
                 </button>
               ))}
-              <label className="dotc dotc--custom" title={L("Любой цвет", "Any colour")}>
-                <input type="color" value={c.bg || "#000000"} onChange={(e) => set({ bg: e.target.value })} />
+              <ColorPick className="dotc dotc--custom" title={L("Любой цвет", "Any colour")} value={c.bg || "#000000"} onChange={(v) => set({ bg: v })}>
                 <Icon name="plus" size={14} />
-              </label>
+              </ColorPick>
             </div>
           </div>
         </div>

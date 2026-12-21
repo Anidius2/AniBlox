@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, type InvItem, type Look, type SavedLook, type Wardrobe, type Worn } from "../api";
+import { ColorPick } from "../components/ColorPick";
 import { Icon } from "../components/Icon";
 import { useStore } from "../store";
 import { usePresence } from "../presence";
@@ -462,10 +463,9 @@ function Body({ look, onChange }: { look: Look; onChange: (l: Look, what: { body
           <span className="muted small">{part === "all" ? L("Нажми на часть тела, чтобы красить её отдельно", "Click a body part to colour it alone") : L("Цвет только для этой части", "Colour for this part only")}</span>
           <div className="avsws">
             {SKIN.map((c) => <button key={c} className={`avsw ${cur === c ? "avsw--on" : ""}`} style={{ background: `#${c}` }} onClick={() => paint(c)} aria-label={`#${c}`} />)}
-            <label className="avsw avsw--pick" title={L("Любой цвет", "Any colour")}>
-              <input type="color" value={`#${cur ?? "CCCCCC"}`} onChange={(e) => paint(e.target.value)} />
+            <ColorPick className="avsw avsw--pick" title={L("Любой цвет", "Any colour")} value={`#${cur ?? "CCCCCC"}`} onChange={(v) => paint(v)}>
               <Icon name="pen" size={14} />
-            </label>
+            </ColorPick>
           </div>
         </div>
       </div>

@@ -314,7 +314,7 @@ fn on_menu(app: &AppHandle, id: &str) {
             if let Ok(acc) = id[4..].parse::<u64>() {
                 let _ = crate::auth::switch_account(app.clone(), acc);
                 if crate::procs::roblox_running() {
-                    tooltip(app, if RU.load(Ordering::Relaxed) { "аккаунт сменится при следующем заходе" } else { "the account changes on the next join" });
+                    tooltip(app, if RU.load(Ordering::Relaxed) { "Аккаунт сменится при следующем заходе" } else { "The account changes on the next join" });
                 }
             }
             refresh(app);
@@ -323,7 +323,7 @@ fn on_menu(app: &AppHandle, id: &str) {
             if crate::fflags::set_active(&id[3..]).is_ok() {
                 let _ = app.emit("fflags", ());
                 if crate::procs::roblox_running() {
-                    tooltip(app, if RU.load(Ordering::Relaxed) { "флаги включатся при следующем заходе" } else { "flags apply on the next join" });
+                    tooltip(app, if RU.load(Ordering::Relaxed) { "Флаги включатся при следующем заходе" } else { "Flags apply on the next join" });
                 }
             }
             refresh(app);
@@ -374,16 +374,9 @@ fn on_menu(app: &AppHandle, id: &str) {
     }
 }
 
-/// Shows a short message in the tray tooltip for a few seconds.
+/// A short message from a tray action: an AniBlox pop-up in the corner (not the grey tray tooltip).
 fn tooltip(app: &AppHandle, text: &str) {
-    if let Some(tray) = app.tray_by_id("main") {
-        let _ = tray.set_tooltip(Some(format!("AniBlox — {text}")));
-        let tray = tray.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_secs(6));
-            let _ = tray.set_tooltip(Some("AniBlox"));
-        });
-    }
+    crate::notify::info(app, text.to_string());
 }
 
 /// Closes Roblox the way the window's X does (taskkill without /F asks it to close).

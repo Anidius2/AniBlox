@@ -1,14 +1,15 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Permissions of the launcher, loading, pop-up, tray menu and uninstaller windows",
+  "description": "Permissions of the launcher, loading, pop-up, tray menu, uninstaller and update windows",
   "windows": [
     "main",
     "splash",
     "notify",
     "update",
     "uninstall",
-    "tray"
+    "tray",
+    "update-run"
   ],
   "permissions": [
     "core:default",

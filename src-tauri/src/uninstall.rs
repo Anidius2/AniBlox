@@ -2,6 +2,7 @@
 //! points the entry here, see windows/hooks.nsh). That copy can't delete itself, so it copies
 //! AniBlox to Temp and starts the copy with `--uninstall-run <folder>`: the copy shows the
 //! window, runs the ordinary uninstaller silently, then removes itself once it closes.
+//! The same start also routes `--update-run` to the update window (selfupdate.rs).
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -10,7 +11,7 @@ use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 
 const MAIN_EXE: &str = "AniBlox.exe";
 
-fn hidden(cmd: &mut Command) -> &mut Command {
+pub(crate) fn hidden(cmd: &mut Command) -> &mut Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -23,6 +24,13 @@ fn hidden(cmd: &mut Command) -> &mut Command {
 /// start the launcher.
 pub fn intercept(context: impl FnOnce() -> tauri::Context<tauri::Wry>) -> bool {
     let args: Vec<String> = std::env::args().collect();
+    // the update window (see selfupdate.rs): installer, the AniBlox to start afterwards, new version
+    if let Some(i) = args.iter().position(|a| a == "--update-run") {
+        if let (Some(setup), Some(target)) = (args.get(i + 1), args.get(i + 2)) {
+            crate::selfupdate::run_window(PathBuf::from(setup), PathBuf::from(target), args.get(i + 3).cloned().unwrap_or_default(), context());
+        }
+        return true;
+    }
     if let Some(i) = args.iter().position(|a| a == "--uninstall-run") {
         let Some(dir) = args.get(i + 1) else { return true };
         run_window(PathBuf::from(dir), context());
@@ -128,7 +136,7 @@ fn remove_self_later() {
     let _ = hidden(&mut cmd).current_dir(std::env::temp_dir()).spawn();
 }
 
-fn running(name: &str) -> bool {
+pub(crate) fn running(name: &str) -> bool {
     hidden(Command::new("tasklist").args(["/FI", &format!("IMAGENAME eq {name}"), "/NH"]))
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains(&name.to_lowercase()))

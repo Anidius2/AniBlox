@@ -1,3 +1,4 @@
+import { NumStep } from "../components/NumStep";
 import { useEffect, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, type HooksView, type HookEvents } from "../api";
@@ -110,8 +111,8 @@ export function DiscordHooks() {
               <span className="strong grow ellipsis"><Icon name="games" size={14} /> {g.name}</span>
               <label className="hk__n">
                 <span className="muted small">{L("онлайн больше", "players over")}</span>
-                <input className="input" type="number" min={0} step={10} value={g.players || ""} placeholder="—"
-                  onChange={(e) => save({ games: v.games.map((x) => (x.universeId === g.universeId ? { ...x, players: Math.max(0, Number(e.target.value) || 0) } : x)) })} />
+                <NumStep value={g.players} step={10} placeholder="—"
+                  onChange={(n) => save({ games: v.games.map((x) => (x.universeId === g.universeId ? { ...x, players: n } : x)) })} />
               </label>
               <button className="btn btn--ghost btn--small" onClick={() => save({ games: v.games.filter((x) => x.universeId !== g.universeId) })}>{L("Убрать", "Remove")}</button>
             </div>

@@ -429,7 +429,8 @@ export const api = {
   clearHistory: () => invoke<void>("activity_clear_history"),
   discordRefresh: () => invoke<void>("discord_refresh"),
   account: () => invoke<Account | null>("account"),
-  login: () => invoke<void>("login"),
+  /** The Roblox sign-in window; its title bar takes the current theme's colours (Windows 11). */
+  login: () => invoke<void>("login", { frame: frameColors() }),
   logout: () => invoke<void>("logout"),
   refreshAccount: () => invoke<Account | null>("refresh_account"),
   servers: (placeId: number, order: "Asc" | "Desc", cursor?: string | null) =>
@@ -552,3 +553,21 @@ export const trayApi = {
   hide: () => invoke<void>("tray_menu_hide"),
   act: (id: string) => invoke<void>("tray_menu_do", { id }),
 };
+
+/** The theme's panel, text and line colours as [r, g, b], for windows Windows draws itself. */
+function frameColors(): number[][] | null {
+  try {
+    const rgb = (v: string) => {
+      const el = document.createElement("span");
+      el.style.color = `var(${v})`;
+      document.body.append(el);
+      const m = getComputedStyle(el).color.match(/\d+(\.\d+)?/g);
+      el.remove();
+      return m ? m.slice(0, 3).map((x) => Math.round(Number(x))) : null;
+    };
+    const out = ["--panel", "--text", "--line"].map(rgb);
+    return out.every(Boolean) ? (out as number[][]) : null;
+  } catch {
+    return null;
+  }
+}

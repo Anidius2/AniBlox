@@ -14,6 +14,7 @@ import { Notify } from "./Notify";
 import { Update } from "./Update";
 import { Tray } from "./Tray";
 import { installUiSounds } from "./sfx";
+import { installSysUi } from "./sysui";
 
 // feels like an app, not a web page: no browser context menu outside text fields
 window.addEventListener("contextmenu", (e) => {
@@ -21,6 +22,8 @@ window.addEventListener("contextmenu", (e) => {
 });
 
 installUiSounds();
+// own hover hints and text-field menu instead of the browser's grey ones
+installSysUi();
 
 // one bundle, five windows: the launcher, the loading window (#splash), pop-ups (#notify), the update window (#update), the tray menu (#tray)
 const hash = window.location.hash;
