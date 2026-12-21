@@ -536,3 +536,19 @@ export async function playRandom(placeId: number): Promise<void> {
   const job = await api.pickServer(placeId);
   await api.launch(job ? serverLink(placeId, job) : String(placeId));
 }
+
+/** The tray menu window (#tray). */
+export interface TrayState {
+  studio: { open: string | null; last: string | null; canStart: boolean; rojo: boolean } | null;
+  game: { name: string; icon: string; inGame: boolean; canRejoin: boolean; at: number } | null;
+  roblox: boolean;
+  accounts: { id: number; name: string; displayName: string; avatar: string; active: boolean }[];
+  flags: string[];
+  activeFlags: string;
+}
+export const trayApi = {
+  ready: () => invoke<TrayState | null>("tray_menu_ready"),
+  place: (height: number) => invoke<void>("tray_menu_place", { height }),
+  hide: () => invoke<void>("tray_menu_hide"),
+  act: (id: string) => invoke<void>("tray_menu_do", { id }),
+};

@@ -66,6 +66,14 @@ pub fn run() {
                 .with_denylist(&["splash", "notify", "update"])
                 .build(),
         )
+        // the tray menu window doesn't keep AniBlox running on its own
+        .on_window_event(|w, e| {
+            if let tauri::WindowEvent::Destroyed = e {
+                if w.label() != "tray" {
+                    tray::drop_menu_if_alone(w.app_handle());
+                }
+            }
+        })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
@@ -122,6 +130,10 @@ pub fn run() {
             system::clear_cache,
             system::open_folder,
             tray::tray_lang,
+            tray::tray_menu_ready,
+            tray::tray_menu_place,
+            tray::tray_menu_hide,
+            tray::tray_menu_do,
             ui::splash_demo,
             ui::open_launcher,
             mods::mods_info,

@@ -1,4 +1,6 @@
 const paths: Record<string, string> = {
+  power: "M12 3.5v8M7.2 6.3a7.5 7.5 0 1 0 9.6 0",
+  chev: "M9 6.5 14.5 12 9 17.5",
   home: "M3 11.5 12 4l9 7.5M5.5 9.5V20h5v-5.5h3V20h5V9.5",
   box: "M4 8 12 4l8 4v8l-8 4-8-4V8Zm0 0 8 4m0 0 8-4m-8 4v8",
   plug: "M9 3v5m6-5v5M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0V8ZM12 17v4",

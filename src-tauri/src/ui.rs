@@ -96,7 +96,8 @@ pub async fn open_update_window(app: AppHandle) {
 /// Quits when there is nothing left to do: no windows, no launch, no Roblox to watch,
 /// and the player didn't ask to keep AniBlox in the tray.
 pub fn exit_if_idle(app: &AppHandle) {
-    if !app.webview_windows().is_empty() || stay_in_tray(app) {
+    // the hidden tray menu doesn't count
+    if app.webview_windows().keys().any(|l| l != "tray") || stay_in_tray(app) {
         return;
     }
     let hub = app.state::<LaunchHub>();

@@ -289,7 +289,7 @@ fn show(app: &AppHandle) {
 
 /// Windows 11 rounds the window itself, so the corners stay round even where transparency
 /// isn't available. Earlier Windows versions ignore the request.
-fn round_corners(w: &tauri::WebviewWindow) {
+pub fn round_corners(w: &tauri::WebviewWindow) {
     #[cfg(windows)]
     if let Ok(hwnd) = w.hwnd() {
         use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
