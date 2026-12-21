@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { useStore } from "../store";
 
 /** AniBlox's own colour picker (instead of Windows' grey colour dialog): a saturation/brightness
- *  square, a hue strip, a hex field and the last colours picked. Changes apply while dragging. */
+ *  square, a hue strip, a hex field and the last colours picked. A drag applies when the mouse is let go. */
 
 type Hsv = { h: number; s: number; v: number };
 
@@ -78,7 +78,6 @@ function Popover({ anchor, value, onChange, onClose }: { anchor: HTMLElement; va
   const box = useRef<HTMLDivElement>(null);
   const sv = useRef<HTMLDivElement>(null);
   const hue = useRef<HTMLDivElement>(null);
-  const frame = useRef(0);
   const last = useRef(hsvToHex(hsv));
   const [list] = useState(recent);
 
@@ -106,19 +105,20 @@ function Popover({ anchor, value, onChange, onClose }: { anchor: HTMLElement; va
     return () => {
       removeEventListener("pointerdown", down, true);
       removeEventListener("keydown", key);
-      cancelAnimationFrame(frame.current);
     };
   }, [anchor, close]);
 
-  // one change per frame while dragging: the theme repaints the whole window
+  // while dragging only the picker follows; the colour is applied when the mouse is let go
+  // (a new theme on every move made the whole window flicker)
   const apply = (next: Hsv, commit = false) => {
     setHsv(next);
     const hex = hsvToHex(next);
     setText(hex);
     last.current = hex;
-    cancelAnimationFrame(frame.current);
-    frame.current = requestAnimationFrame(() => onChange(hex));
-    if (commit) remember(hex);
+    if (commit) {
+      onChange(hex);
+      remember(hex);
+    }
   };
 
   const drag = (ref: React.RefObject<HTMLDivElement>, move: (x: number, y: number) => void) => (e: React.PointerEvent) => {
@@ -134,6 +134,7 @@ function Popover({ anchor, value, onChange, onClose }: { anchor: HTMLElement; va
     const up = () => {
       el.removeEventListener("pointermove", mv);
       el.removeEventListener("pointerup", up);
+      onChange(last.current);
       remember(last.current);
     };
     el.addEventListener("pointermove", mv);
