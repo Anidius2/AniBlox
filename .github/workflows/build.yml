@@ -33,7 +33,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
+          workspaces: |
+            src-tauri
+            installer
           key: ${{ matrix.target }}
 
       - name: Install packages
@@ -42,7 +44,20 @@ jobs:
       - name: Build installer
         run: npx tauri build --target ${{ matrix.target }}
 
-      # the installer appears under the run's Artifacts
+      # AniBlox Setup: the styled installer window with the installer above packed inside.
+      # The plain installer stays in the release too: the launcher updates itself with it.
+      - name: Build AniBlox Setup
+        shell: pwsh
+        run: |
+          $nsis = Get-ChildItem "src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe" | Select-Object -First 1
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $env:ANIBLOX_PAYLOAD = $nsis.FullName
+          $env:ANIBLOX_VERSION = $version
+          cargo build --release --manifest-path installer/Cargo.toml --target ${{ matrix.target }}
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Copy-Item "installer/target/${{ matrix.target }}/release/aniblox-setup.exe" (Join-Path $nsis.DirectoryName "AniBlox_${version}_${{ matrix.arch }}-installer.exe")
+
+      # both installers appear under the run's Artifacts
       - uses: actions/upload-artifact@v5
         with:
           name: AniBlox-windows-${{ matrix.arch }}
@@ -56,7 +71,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $exe = Get-ChildItem "src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe" | Select-Object -First 1
+          $files = Get-ChildItem "src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe" | Where-Object { $_.Name -match '-(setup|installer)\.exe$' }
           $tag = "${{ github.ref_name }}"
           gh release view $tag 2>$null
           if ($LASTEXITCODE -ne 0) {
@@ -64,4 +79,4 @@ jobs:
             gh release create $tag --title "AniBlox $tag" --generate-notes 2>$null
             Start-Sleep -Seconds 3
           }
-          gh release upload $tag $exe.FullName --clobber
+          foreach ($f in $files) { gh release upload $tag $f.FullName --clobber }
