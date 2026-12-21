@@ -1,0 +1,21 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "AniBlox Setup",
+  "version": "1.0.0",
+  "identifier": "dev.anidius.aniblox.setup",
+  "build": {
+    "frontendDist": "ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": false,
+    "publisher": "Anidius",
+    "icon": ["../src-tauri/icons/icon.ico", "../src-tauri/icons/icon.png"]
+  }
+}

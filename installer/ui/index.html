@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AniBlox Setup</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app" id="app" data-state="intro">
+  <header class="bar" data-tauri-drag-region>
+    <span class="bar__brand" data-tauri-drag-region><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>AniBlox Setup</span>
+    <button class="bar__btn" id="min" aria-label="Minimize"><svg viewBox="0 0 12 12"><path d="M2 6h8"/></svg></button>
+    <button class="bar__btn bar__btn--x" id="close" aria-label="Close"><svg viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg></button>
+  </header>
+
+  <main class="stage" data-tauri-drag-region>
+    <div class="glow" aria-hidden="true"></div>
+    <div class="cubes" id="cubes" aria-hidden="true" data-tauri-drag-region>
+      <i></i><i></i><i></i><i></i>
+    </div>
+    <div class="burst" id="burst" aria-hidden="true"></div>
+  </main>
+
+  <section class="panel">
+    <h1 id="title">AniBlox</h1>
+    <p class="sub" id="sub">Roblox launcher for Windows</p>
+    <div class="chips" id="chips"></div>
+
+    <div class="act" id="act">
+      <button class="btn btn--big" id="go"><span id="goText">Install</span></button>
+    </div>
+
+    <div class="progress" id="progress" aria-hidden="true">
+      <div class="progress__track"><div class="progress__fill" id="fill"></div></div>
+      <div class="progress__row"><span id="status">Installing…</span><span id="pct">0%</span></div>
+    </div>
+
+    <p class="note" id="note"></p>
+  </section>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
