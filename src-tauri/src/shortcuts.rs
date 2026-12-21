@@ -159,11 +159,16 @@ mod imp {
     /// Gives our shortcuts back to the stock Roblox (removes them if it's gone).
     pub fn give_back() -> Res<usize> {
         let Some(me) = me() else { return Ok(0) };
+        give_back_from(&me)
+    }
+
+    /// The same for shortcuts that point at a given AniBlox (the uninstaller runs from a copy).
+    pub fn give_back_from(me: &str) -> Res<usize> {
         let stock = stock_exe();
         let mut n = 0;
         for path in candidates() {
             let Some(l) = open(&path) else { continue };
-            if !target(&l).eq_ignore_ascii_case(&me) {
+            if !target(&l).eq_ignore_ascii_case(me) {
                 continue;
             }
             let done = match &stock {
@@ -190,9 +195,12 @@ mod imp {
     pub fn give_back() -> Res<usize> {
         Ok(0)
     }
+    pub fn give_back_from(_me: &str) -> Res<usize> {
+        Ok(0)
+    }
 }
 
-pub use imp::{give_back, take};
+pub use imp::{give_back, give_back_from, take};
 
 /// The player's own picture for the Roblox shortcut (an .ico AniBlox made from their image).
 pub fn own_icon() -> Option<std::path::PathBuf> {

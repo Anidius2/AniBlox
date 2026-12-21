@@ -29,6 +29,7 @@ mod studio;
 mod system;
 mod tray;
 mod ui;
+mod uninstall;
 mod util;
 
 use tauri::{Manager, RunEvent};
@@ -38,7 +39,16 @@ fn link_arg<I: IntoIterator<Item = String>>(args: I) -> Option<String> {
     args.into_iter().skip(1).find(|a| protocol::is_link(a))
 }
 
+/// One copy of the embedded interface, shared by the launcher and the uninstaller window.
+fn context() -> tauri::Context<tauri::Wry> {
+    tauri::generate_context!()
+}
+
 pub fn run() {
+    // `--uninstall` (from Windows' Apps list): the uninstaller window instead of the launcher
+    if uninstall::intercept(context) {
+        return;
+    }
     let app = tauri::Builder::default()
         // a second start goes to the running AniBlox: a link starts a launch, otherwise the window opens
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| match link_arg(args.clone()) {
@@ -235,7 +245,7 @@ pub fn run() {
             studio::studio_rojo_stop,
             studio::studio_open_folder,
         ])
-        .build(tauri::generate_context!())
+        .build(context())
         .expect("error while building AniBlox");
 
     app.run(|app, event| {

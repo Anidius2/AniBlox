@@ -57,11 +57,18 @@ struct Info {
     version: String,
     installed: Option<String>,
     running: bool,
+    /// started with /P by AniBlox 0.1.3's updater: install right away, then close
+    passive: bool,
 }
 
 #[tauri::command]
 fn info() -> Info {
-    Info { version: VERSION.into(), installed: installed().map(|i| i.version).filter(|v| !v.is_empty()), running: running() }
+    Info {
+        version: VERSION.into(),
+        installed: installed().map(|i| i.version).filter(|v| !v.is_empty()),
+        running: running(),
+        passive: std::env::args().skip(1).any(|a| a.eq_ignore_ascii_case("/P")),
+    }
 }
 
 /// Errors are short codes; the window turns them into words in its language.
@@ -111,7 +118,8 @@ fn main() {
     if tauri::webview_version().is_err() && !PAYLOAD.is_empty() {
         let tmp = std::env::temp_dir().join(format!("AniBlox_{VERSION}_setup.exe"));
         if std::fs::write(&tmp, PAYLOAD).is_ok() {
-            let _ = Command::new(&tmp).status();
+            // passes /P on, for AniBlox 0.1.3's updater
+            let _ = Command::new(&tmp).args(std::env::args().skip(1)).status();
             let _ = std::fs::remove_file(&tmp);
         }
         return;

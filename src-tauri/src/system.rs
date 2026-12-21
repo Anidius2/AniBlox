@@ -359,8 +359,9 @@ async fn latest_api(repo: &str) -> Res<Option<Release>> {
     let version = v["tag_name"].as_str().unwrap_or("").trim_start_matches('v').to_string();
     let urls = v["assets"]
         .as_array()
-        .map(|a| a.iter().filter_map(|x| x["browser_download_url"].as_str().filter(|u| u.ends_with("-setup.exe")).map(String::from)).collect())
+        .map(|a| a.iter().filter_map(|x| x["browser_download_url"].as_str().map(String::from)).collect::<Vec<_>>())
         .unwrap_or_default();
+    let urls = update_installers(urls);
     Ok(Some((version, v["body"].as_str().unwrap_or("").into(), urls, v["html_url"].as_str().unwrap_or("").into())))
 }
 
@@ -390,12 +391,22 @@ async fn latest_web(repo: &str) -> Res<Option<Release>> {
     let content = regex::Regex::new(r"(?s)<content[^>]*>(.*?)</content>").unwrap().captures(entry).map(|c| c[1].to_string()).unwrap_or_default();
     let notes = html_to_markdown(&unescape(&content));
     let assets = get(format!("https://github.com/{repo}/releases/expanded_assets/{tag}")).await.unwrap_or_default();
-    let urls = regex::Regex::new(r#"href="((?:https://github\.com)?/[^"]+/releases/download/[^"]+-setup\.exe)""#)
+    let urls = regex::Regex::new(r#"href="((?:https://github\.com)?/[^"]+/releases/download/[^"]+\.exe)""#)
         .unwrap()
         .captures_iter(&assets)
         .map(|c| if c[1].starts_with('/') { format!("https://github.com{}", &c[1]) } else { c[1].to_string() })
         .collect();
+    let urls = update_installers(urls);
     Ok(Some((tag.trim_start_matches('v').to_string(), notes, urls, format!("https://github.com/{repo}/releases/tag/{tag}"))))
+}
+
+/// The installers a release has for updating: `-update.exe` (the ordinary installer, from 0.1.4 on).
+/// Older releases had it as `-setup.exe`; newer ones use that name for AniBlox Setup, the window
+/// for people downloading it, which also installs on its own when run with /P.
+fn update_installers(urls: Vec<String>) -> Vec<String> {
+    let pick = |end: &str| urls.iter().filter(|u| u.to_lowercase().ends_with(end)).cloned().collect::<Vec<_>>();
+    let update = pick("-update.exe");
+    if update.is_empty() { pick("-setup.exe") } else { update }
 }
 
 fn unescape(s: &str) -> String {
@@ -502,7 +513,7 @@ async fn install(app: &AppHandle, url: &str) -> Res<()> {
         }
     }
     report("download", bytes.len() as u64, total.max(bytes.len() as u64));
-    let file = std::env::temp_dir().join("AniBlox-update-setup.exe");
+    let file = std::env::temp_dir().join("AniBlox-update.exe");
     std::fs::write(&file, &bytes).ctx("Не удалось сохранить обновление")?;
     report("install", bytes.len() as u64, bytes.len() as u64);
     // a moment for the window to show the last step
@@ -616,5 +627,13 @@ mod installer_tests {
         let old = vec!["https://x/AniBlox_0.1.0_x64-setup.exe".to_string()];
         assert!(pick_installer(&old).is_some());
         assert_eq!(pick_installer(&[]), None);
+    }
+
+    #[test]
+    fn prefers_update_installers() {
+        let new = vec!["https://x/AniBlox_0.1.4_x64-setup.exe".to_string(), "https://x/AniBlox_0.1.4_x64-update.exe".to_string()];
+        assert_eq!(super::update_installers(new), vec!["https://x/AniBlox_0.1.4_x64-update.exe".to_string()]);
+        let old = vec!["https://x/AniBlox_0.1.3_x64-setup.exe".to_string(), "https://x/notes.txt".to_string()];
+        assert_eq!(super::update_installers(old), vec!["https://x/AniBlox_0.1.3_x64-setup.exe".to_string()]);
     }
 }

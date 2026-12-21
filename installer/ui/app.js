@@ -45,7 +45,7 @@
       };
 
   const play = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>';
-  let info = { version: "", installed: null, running: false };
+  let info = { version: "", installed: null, running: false, passive: false };
   let primary = () => {};
 
   function setText(id, text) {
@@ -119,6 +119,8 @@
     buttons([[play + S.launch, launch], [S.close, () => win.close(), true]]);
     note("");
     burst();
+    // the updater that started us opens AniBlox itself
+    if (info.passive) setTimeout(() => win.close(), 1600);
   }
 
   function fail(code) {
@@ -162,5 +164,7 @@
     await (document.fonts ? document.fonts.ready : Promise.resolve());
     await win.show();
     setTimeout(() => app.classList.add("ready"), 1150);
+    // started by AniBlox 0.1.3's updater (/P): no questions, it installs as soon as the cubes land
+    if (info.passive) setTimeout(install, 1300);
   })();
 })();
