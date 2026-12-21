@@ -208,6 +208,34 @@ pub struct AppUpdate {
 
 /// Where AniBlox releases are published (GitHub "owner/repo"; must be public).
 const UPDATE_REPO: &str = "Anidius2/AniBlox";
+/// The AniBlox site: it reads the releases from GitHub once for everybody and keeps them for a
+/// few minutes, so players never hit GitHub's limit of 60 requests an hour.
+const SITE: &str = "https://aniblox.pages.dev";
+
+/// The site serves the official repo only; a fork set in settings.json talks to GitHub directly.
+fn uses_site(repo: &str) -> bool {
+    repo.eq_ignore_ascii_case(UPDATE_REPO)
+}
+
+/// The newest release according to the site: (version, notes, [installer for this PC], page).
+async fn latest_site() -> Res<Option<Release>> {
+    let v: serde_json::Value = deploy::http()
+        .get(format!("{SITE}/api/latest"))
+        .timeout(std::time::Duration::from_secs(10))
+        .send()
+        .await
+        .ctx("Нет связи с сервером обновлений")?
+        .error_for_status()
+        .ctx("Сервер обновлений не ответил")?
+        .json()
+        .await
+        .ctx("Сайт AniBlox")?;
+    let Some(version) = v["version"].as_str().filter(|s| !s.is_empty()) else { return Ok(None) };
+    let mine = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
+    let url = v[mine].as_str().or_else(|| v["x64"].as_str()).unwrap_or("").to_string();
+    let page = v["page"].as_str().unwrap_or(SITE).to_string();
+    Ok(Some((version.trim_start_matches('v').to_string(), v["notes"].as_str().unwrap_or("").into(), vec![url].into_iter().filter(|u| !u.is_empty()).collect(), page)))
+}
 
 fn repo(store: &SettingsStore) -> Option<String> {
     // a repo in settings.json still wins: handy for testing a fork, not shown in the interface
@@ -242,13 +270,18 @@ pub async fn check_app_update(store: tauri::State<'_, SettingsStore>) -> Res<Opt
     if crate::util::TEST {
         return Ok(None);
     }
-    let (version, notes, urls, page) = match latest_api(&repo).await {
-        Ok(Some(r)) => r,
-        Ok(None) => return Ok(None),
-        Err(api_err) => match latest_web(&repo).await {
+    // the site first; if it's down, GitHub's API, then GitHub's pages
+    let site = if uses_site(&repo) { latest_site().await.ok().flatten() } else { None };
+    let (version, notes, urls, page) = match site {
+        Some(r) => r,
+        None => match latest_api(&repo).await {
             Ok(Some(r)) => r,
             Ok(None) => return Ok(None),
-            Err(_) => return Err(api_err),
+            Err(api_err) => match latest_web(&repo).await {
+                Ok(Some(r)) => r,
+                Ok(None) => return Ok(None),
+                Err(_) => return Err(api_err),
+            },
         },
     };
     if version.is_empty() || !newer(&version, env!("CARGO_PKG_VERSION")) {
@@ -266,6 +299,19 @@ type Release = (String, String, Vec<String>, String);
 pub async fn release_notes(store: tauri::State<'_, SettingsStore>, version: String) -> Res<Option<String>> {
     let Some(repo) = repo(&store) else { return Ok(None) };
     let tag = format!("v{}", version.trim_start_matches('v'));
+    if uses_site(&repo) {
+        let site = deploy::http().get(format!("{SITE}/api/releases")).timeout(std::time::Duration::from_secs(10)).send().await;
+        if let Ok(list) = site {
+            if let Ok(list) = list.json::<serde_json::Value>().await {
+                if let Some(arr) = list.as_array() {
+                    let want = tag.trim_start_matches('v');
+                    if let Some(r) = arr.iter().find(|r| r["version"].as_str() == Some(want)) {
+                        return Ok(r["notes"].as_str().map(String::from));
+                    }
+                }
+            }
+        }
+    }
     let api = deploy::http()
         .get(format!("https://api.github.com/repos/{repo}/releases/tags/{tag}"))
         .header("Accept", "application/vnd.github+json")
@@ -435,7 +481,9 @@ pub async fn install_app_update(app: AppHandle, url: String) -> Res<()> {
 }
 
 async fn install(app: &AppHandle, url: &str) -> Res<()> {
-    if !url.starts_with("https://github.com/") || !url.ends_with(".exe") {
+    let from_github = url.starts_with("https://github.com/") && url.ends_with(".exe");
+    let from_site = url.starts_with(&format!("{SITE}/download/"));
+    if !from_github && !from_site {
         return Err("Странная ссылка на установщик".into());
     }
     let report = |phase: &str, done: u64, total: u64| {
