@@ -71,8 +71,17 @@ fn start_copy() {
     let copy = std::env::temp_dir().join(format!("AniBlox-uninstall-{}.exe", std::process::id()));
     let started = std::fs::copy(&me, &copy).is_ok() && Command::new(&copy).arg("--uninstall-run").arg(&dir).current_dir(std::env::temp_dir()).spawn().is_ok();
     if !started {
-        let _ = Command::new(dir.join("uninstall.exe")).spawn();
+        // /WIZARD: the ordinary uninstaller must not send us back here (see windows/hooks.nsh)
+        let _ = Command::new(dir.join("uninstall.exe")).arg("/WIZARD").spawn();
     }
+}
+
+/// "Uninstall AniBlox" in the settings: the same window as from Windows' Apps list.
+#[tauri::command]
+pub fn open_uninstaller() -> Result<(), String> {
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    Command::new(me).arg("--uninstall").spawn().map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 struct Target {

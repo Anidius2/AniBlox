@@ -45,7 +45,22 @@ fn context() -> tauri::Context<tauri::Wry> {
     tauri::generate_context!()
 }
 
+/// The taskbar shows AniBlox's own icon: without an explicit id Windows matches the window by
+/// its program, and the "Roblox Player" shortcuts AniBlox takes over point at that program too,
+/// so the taskbar could show Roblox's icon. The id is the one the installer gives AniBlox's own
+/// shortcuts (the bundle identifier).
+fn set_taskbar_id(id: &str) {
+    #[cfg(windows)]
+    unsafe {
+        let wide: Vec<u16> = id.encode_utf16().chain(std::iter::once(0)).collect();
+        let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(windows::core::PCWSTR(wide.as_ptr()));
+    }
+    #[cfg(not(windows))]
+    let _ = id;
+}
+
 pub fn run() {
+    set_taskbar_id(&context().config().identifier);
     // `--uninstall` (from Windows' Apps list): the uninstaller window instead of the launcher
     if uninstall::intercept(context) {
         return;
@@ -131,6 +146,7 @@ pub fn run() {
             system::clear_cache,
             system::open_folder,
             tray::tray_lang,
+            uninstall::open_uninstaller,
             tray::tray_menu_ready,
             tray::tray_menu_place,
             tray::tray_menu_hide,

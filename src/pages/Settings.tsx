@@ -293,6 +293,16 @@ export function SettingsPage() {
           </div>
         </div>
       </section>}
+
+      {tab === "about" && <section className="tile">
+        <div className="setting">
+          <div className="setting__text">
+            <span className="strong">{L("Удалить AniBlox", "Uninstall AniBlox")}</span>
+            <span className="muted small">{L("Ссылки Roblox и ярлыки вернутся как были.", "Roblox links and shortcuts go back to how they were.")}</span>
+          </div>
+          <button className="btn btn--danger" onClick={() => void api.openUninstaller().catch(fail)}><Icon name="trash" size={16} /> {L("Удалить", "Uninstall")}</button>
+        </div>
+      </section>}
     </div>
   );
 }

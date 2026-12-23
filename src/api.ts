@@ -406,6 +406,8 @@ export const api = {
   cacheInfo: () => invoke<CacheInfo>("cache_info"),
   clearCache: (kinds: Array<keyof CacheInfo>) => invoke<number>("clear_cache", { kinds }),
   openFolder: (which: "roblox" | "data" | "logs") => invoke<void>("open_folder", { which }),
+  // AniBlox's own uninstaller window (the same one Windows' Apps list opens)
+  openUninstaller: () => invoke<void>("open_uninstaller"),
   trayLang: (lang: "ru" | "en") => invoke<void>("tray_lang", { lang }),
   splashDemo: () => invoke<void>("splash_demo"),
   openLauncher: () => invoke<void>("open_launcher"),
