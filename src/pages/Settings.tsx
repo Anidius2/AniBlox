@@ -51,7 +51,7 @@ export function SettingsPage() {
   const setLinks = async (on: boolean, undoing = false) => {
     try {
       await api.setLinkHandler(on);
-      await update({ handleLinks: on }, { silent: true });
+      await update({ handleLinks: on, linksAsked: true }, { silent: true });
       await refreshStatus();
       // undo has to give the links back too, not only flip the switch
       if (!undoing) remember(L(`Запуск Roblox через AniBlox: ${on ? "вкл" : "выкл"}`, `Run Roblox through AniBlox: ${on ? "on" : "off"}`), () => setLinks(!on, true), () => setLinks(on, true));

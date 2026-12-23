@@ -20,8 +20,13 @@ pub struct Settings {
     pub install_dir: String,
     /// deployment channel, "production" for everyone
     pub channel: String,
-    /// AniBlox opens Roblox links from websites instead of the stock launcher
+    /// AniBlox opens Roblox links from websites instead of the stock launcher (and takes the
+    /// Roblox shortcuts); off until the player says yes on the first start
     pub handle_links: bool,
+    /// the first-start question about links and shortcuts was answered (settings from before
+    /// the question existed count as answered: those players turned it on themselves)
+    #[serde(default = "answered")]
+    pub links_asked: bool,
     /// several Roblox windows at once (off by default, warned about)
     pub multi_instance: bool,
     pub animations: bool,
@@ -62,6 +67,10 @@ pub struct Settings {
     pub extra: serde_json::Map<String, Value>,
 }
 
+fn answered() -> bool {
+    true
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -70,7 +79,8 @@ impl Default for Settings {
             splash_style: "cover".into(),
             install_dir: String::new(),
             channel: "production".into(),
-            handle_links: true,
+            handle_links: false,
+            links_asked: false,
             multi_instance: false,
             animations: true,
             glass: true,

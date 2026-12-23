@@ -3,6 +3,7 @@ import { DragGhost } from "./drag";
 import { FolderView } from "./pages/Folders";
 import { openPalette, Palette } from "./components/Palette";
 import { WhatsNew } from "./components/WhatsNew";
+import { LinksAsk } from "./components/LinksAsk";
 import { Bell } from "./components/Bell";
 import { SelectionBar } from "./components/SelectionBar";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -469,6 +470,7 @@ export function App() {
       <DragGhost />
       <Palette />
       <WhatsNew />
+      <LinksAsk />
       <SelectionBar />
       <AvatarEditor />
       <Confirm />

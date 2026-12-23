@@ -20,6 +20,8 @@ export interface Settings {
   autoClean: boolean;
   lastClean: number;
   autoUpdate: boolean;
+  /** the first-start question about Roblox links and shortcuts was answered */
+  linksAsked: boolean;
   closeToTray: boolean;
   autostart: boolean;
   notify: NotifySettings;

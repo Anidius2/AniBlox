@@ -1,6 +1,7 @@
 [package]
 name = "aniblox-setup"
 version = "0.1.0"
+license = "MIT"
 description = "AniBlox Setup — the installer window"
 authors = ["Anidius"]
 edition = "2021"

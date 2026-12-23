@@ -1,6 +1,7 @@
 [package]
 name = "aniblox"
 version = "0.1.3"
+license = "MIT"
 description = "AniBlox — Roblox launcher by Anidius"
 authors = ["Anidius"]
 edition = "2021"
