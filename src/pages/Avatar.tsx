@@ -266,7 +266,7 @@ function Editor({ open }: { open: NonNullable<ReturnType<typeof useStore>["avata
         {open.forGame && wardrobe && (
           <div className="av__banner pop">
             <Icon name="games" size={18} />
-            <span className="grow">{L(`Выбери образ для «${open.forGame.name}» — он наденется сам перед запуском игры через AniBlox`, `Pick a look for "${open.forGame.name}" — it goes on by itself when the game starts through AniBlox`)}</span>
+            <span className="grow">{L(`Образ для «${open.forGame.name}» — надевается перед запуском игры через AniBlox`, `Look for "${open.forGame.name}" — put on before the game starts through AniBlox`)}</span>
             {wardrobe.perGame[String(open.forGame.placeId)] && (
               <button className="btn btn--ghost btn--small" onClick={() => void api.avatarForGame(open.forGame!.placeId, open.forGame!.name, null).then((w) => { setWardrobe(w); toast(L("Образ отвязан от игры", "Look unbound from the game"), "ok"); }).catch(fail)}>
                 {L("Без образа", "No look")}
@@ -336,7 +336,7 @@ function Stage({ image, drawing, rolling, look, onUndo, undoCount, onShuffle, on
         <button className="btn btn--ghost" disabled={!onUndo} onClick={() => onUndo?.()} title={L("Отменить последнее изменение", "Undo the last change")}>
           <Icon name="undo" size={16} /> {L("Отменить", "Undo")}{undoCount ? <span className="av__count">{undoCount}</span> : null}
         </button>
-        <button className={`btn btn--ghost av__dice ${rolling ? "av__dice--roll" : ""}`} onClick={onShuffle} title={L("Случайный образ из твоих вещей", "A random look from your items")}>
+        <button className={`btn btn--ghost av__dice ${rolling ? "av__dice--roll" : ""}`} onClick={onShuffle} title={L("Случайный образ из инвентаря", "A random look from the inventory")}>
           <Icon name="dice" size={16} /> {L("Случайно", "Random")}
         </button>
       </div>
@@ -399,7 +399,7 @@ function Items({ worn, look, load, onToggle, locks, onLock }: {
       </div>
       <input className="input" value={find} onChange={(e) => setFind(e.target.value)} placeholder={L("Поиск по названию", "Search by name")} spellCheck={false} />
       {cat !== 0 && !list && <div className="loading"><span /><span /><span /></div>}
-      {list && cat !== 0 && list.length === 0 && <p className="muted av__empty">{L("В этой категории у тебя ничего нет", "You have nothing in this category")}</p>}
+      {list && cat !== 0 && list.length === 0 && <p className="muted av__empty">{L("В этой категории ничего нет", "Nothing in this category")}</p>}
       <div className="av__gridItems" key={cat}>
         {shown.map((it, i) => {
           const on = onIds.has(it.id);
@@ -460,7 +460,7 @@ function Body({ look, onChange }: { look: Look; onChange: (l: Look, what: { body
             <span className="strong">{partName}</span>
             {part !== "all" && <button className="linkbtn" onClick={() => setPart("all")}>{L("Всё тело", "Whole body")}</button>}
           </div>
-          <span className="muted small">{part === "all" ? L("Нажми на часть тела, чтобы красить её отдельно", "Click a body part to colour it alone") : L("Цвет только для этой части", "Colour for this part only")}</span>
+          <span className="muted small">{part === "all" ? L("Клик по части тела — отдельный цвет", "Click a body part to colour it separately") : L("Цвет только для этой части", "Colour for this part only")}</span>
           <div className="avsws">
             {SKIN.map((c) => <button key={c} className={`avsw ${cur === c ? "avsw--on" : ""}`} style={{ background: `#${c}` }} onClick={() => paint(c)} aria-label={`#${c}`} />)}
             <ColorPick className="avsw avsw--pick" title={L("Любой цвет", "Any colour")} value={`#${cur ?? "CCCCCC"}`} onChange={(v) => paint(v)}>
@@ -573,7 +573,7 @@ function LikeFriend({ who, look, worn, onWear }: {
       </div>
       {missing.length > 0 && (
         <div className="av__missing">
-          <span className="muted small">{L("Нет у тебя:", "You don't have:")}</span>
+          <span className="muted small">{L("Нет в инвентаре:", "Not in the inventory:")}</span>
           {missing.map((m) => (
             <button key={m.id} className={`chipbtn ${isWished(wishes, m) ? "chipbtn--wish" : ""}`} title={m.name} onClick={() => void openUrl(`https://www.roblox.com/catalog/${m.id}`).catch(fail)}
               onContextMenu={(e) => openMenu(e, [{
@@ -627,7 +627,7 @@ function Shop() {
     sfx.tab();
     const old = wishes?.find((w) => w.id === it.id && w.kind === (it.kind ?? "Asset"));
     void toggleWish(it).then((on) => on
-      ? toast(L(`«${it.name}» в желаемом — скажу, когда подешевеет`, `"${it.name}" is on your wishlist — I'll tell you when it gets cheaper`), "ok")
+      ? toast(L(`«${it.name}» добавлено в желаемое. Уведомление придёт при снижении цены`, `"${it.name}" added to the wishlist. A notification comes when the price drops`), "ok")
       : remember(L(`«${it.name}» убрано из желаемого`, `"${it.name}" removed from wishlist`), () => restoreWish(old ?? { ...it, kind: it.kind ?? "Asset" }), () => api.wishRemove(it.id, it.kind ?? "Asset").then(setWishes))).catch(fail);
   };
   const page = (it: { id: number; kind: string }) => `https://www.roblox.com/${it.kind === "Bundle" ? "bundles" : "catalog"}/${it.id}`;
@@ -689,7 +689,7 @@ function WishList({ wishes, page }: { wishes: Wish[] | null; page: (it: { id: nu
       <div className="shop__empty pop">
         <Icon name="heart" size={30} />
         <span className="strong">{L("Тут пока пусто", "Nothing here yet")}</span>
-        <span className="muted small">{L("Нажми ♡ на вещи в поиске или правой кнопкой на вещи друга. Я буду следить за ценой и скажу, когда она упадёт.", "Tap ♡ on an item in search, or right-click a friend's item. I'll watch the price and tell you when it drops.")}</span>
+        <span className="muted small">{L("♡ на вещи в поиске или правая кнопка на вещи друга — добавить. При снижении цены придёт уведомление.", "♡ on an item in search or right-click a friend's item to add it. A notification comes when the price drops.")}</span>
       </div>
     );
   }

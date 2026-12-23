@@ -74,10 +74,10 @@ pub fn roblox_settings_get() -> RobloxSettings {
 #[tauri::command]
 pub fn roblox_settings_set(settings: RobloxSettings) -> Res<RobloxSettings> {
     if crate::procs::roblox_running() {
-        return Err("Закрой Roblox: он перезапишет эти настройки при выходе".into());
+        return Err("Закройте Roblox: он перезапишет эти настройки при выходе".into());
     }
     let p = path();
-    let xml = std::fs::read_to_string(&p).ctx("Файл настроек Roblox не найден — запусти игру хотя бы раз")?;
+    let xml = std::fs::read_to_string(&p).ctx("Файл настроек Roblox не найден — запустите игру хотя бы раз")?;
     let backup = p.with_extension("xml.aniblox.bak");
     if !backup.exists() {
         let _ = std::fs::write(&backup, &xml);

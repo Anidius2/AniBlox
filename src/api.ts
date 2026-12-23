@@ -22,6 +22,7 @@ export interface Settings {
   autoUpdate: boolean;
   /** the first-start question about Roblox links and shortcuts was answered */
   linksAsked: boolean;
+  importAsked: boolean;
   closeToTray: boolean;
   autostart: boolean;
   notify: NotifySettings;
@@ -296,6 +297,8 @@ export interface NotifySettings {
   friends: boolean;
   confirmJoin: boolean;
   sound: boolean;
+  /** a favourite game got an update */
+  gameUpdates: boolean;
 }
 
 export interface Note {
@@ -311,7 +314,18 @@ export interface Note {
   wish: { text: string; icon: string; url: string } | null;
   /** Roblox crashed: the game and server to rejoin */
   crash?: { placeId: number; jobId: string; name: string; icon: string; code: string } | null;
+  /** a favourite game got an update */
+  game?: { placeId: number; name: string; icon: string } | null;
 }
+
+/** Mod sets: the picks and own files of the Mods page, kept under a name. */
+export interface ModSet { id: string; name: string }
+export interface ModSets { active: string; sets: ModSet[] }
+export interface ModSetsView { sets: ModSets; mods: ModSettings }
+
+/** Bloxstrap / Fishstrap found on this PC. */
+export interface ImportSource { app: string; flags: number; mods: number }
+export interface ImportResult { profile: string; flags: number; mods: number }
 
 /** A Roblox screenshot (Pictures\\Roblox). */
 export interface Shot { path: string; file: string; at: number; size: number }
@@ -412,6 +426,14 @@ export const api = {
   splashDemo: () => invoke<void>("splash_demo"),
   openLauncher: () => invoke<void>("open_launcher"),
   modsInfo: () => invoke<ModsInfo>("mods_info"),
+  modSets: () => invoke<ModSets>("modsets_get"),
+  modSetSwitch: (id: string) => invoke<ModSetsView>("modsets_switch", { id }),
+  modSetCreate: (name: string, copy: boolean) => invoke<ModSetsView>("modsets_create", { name, copy }),
+  modSetRename: (id: string, name: string) => invoke<ModSets>("modsets_rename", { id, name }),
+  modSetDelete: (id: string) => invoke<ModSetsView>("modsets_delete", { id }),
+  modSetRestore: (set: ModSet, index: number) => invoke<ModSets>("modsets_restore", { set, index }),
+  importSources: () => invoke<ImportSource[]>("import_sources"),
+  importRun: (from: string) => invoke<ImportResult>("import_run", { from }),
   modsImport: (kind: string, path: string) => invoke<ModSettings>("mods_import", { kind, path }),
   modsImportPng: (kind: "cursor" | "shiftlock", png: string) => invoke<ModSettings>("mods_import_png", { kind, png }),
   modsReadImage: (path: string) => invoke<string>("mods_read_image", { path }),

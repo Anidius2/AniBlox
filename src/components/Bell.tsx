@@ -65,12 +65,19 @@ export function Bell() {
       img = c.icon;
       icon = "games";
       title = L("Roblox вылетел", "Roblox crashed");
-      text = c.name ? L(`${c.name} · нажми, чтобы перезайти`, `${c.name} · click to rejoin`) : "";
+      text = c.name ? L(`${c.name} · перезайти`, `${c.name} · rejoin`) : "";
       if (c.placeId) act = () => void api.notifyJoin(c.placeId, c.jobId).catch(fail);
+    } else if (n.game) {
+      const g = n.game;
+      img = g.icon;
+      icon = "games";
+      title = L("Игра обновилась", "Game updated");
+      text = L(`${g.name} · играть`, `${g.name} · play`);
+      act = () => void api.notifyJoin(g.placeId, "").catch(fail);
     } else if (n.update) {
       icon = "upload";
       title = L(`Вышел AniBlox ${n.update.version}`, `AniBlox ${n.update.version} is out`);
-      text = L("Нажми, чтобы посмотреть", "Click to see it");
+      text = L("Открыть", "Open");
       act = () => void api.openUpdateWindow().catch(fail);
     } else return null;
     return (
@@ -100,7 +107,7 @@ export function Bell() {
               {list.length > 0 && <button className="linkbtn" onClick={() => void api.notesClear().then(() => setList([])).catch(fail)}>{L("Очистить", "Clear")}</button>}
             </div>
             <div className="bell__list">
-              {list.length === 0 ? <p className="bell__empty muted">{L("Пока пусто. Здесь будет всё, что всплывало: друзья в игре, скидки из желаемого, вылеты.", "Nothing yet. Everything that pops up lands here: friends playing, wishlist deals, crashes.")}</p> : list.map(row)}
+              {list.length === 0 ? <p className="bell__empty muted">{L("Уведомлений нет. Здесь хранятся: друзья в игре, скидки из желаемого, обновления игр, вылеты.", "No notifications. Kept here: friends playing, wishlist deals, game updates, crashes.")}</p> : list.map(row)}
             </div>
           </div>
         </div>,

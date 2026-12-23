@@ -431,7 +431,7 @@ fn projects_from(v: &serde_json::Value, group: &str, group_id: u64) -> Vec<Proje
 #[tauri::command]
 pub async fn studio_games() -> Res<Vec<Project>> {
     if !crate::auth::is_signed_in() {
-        return Err("Войди в аккаунт Roblox, чтобы увидеть свои игры".into());
+        return Err("Для списка своих игр нужен вход в аккаунт Roblox".into());
     }
     let mine = crate::auth::get_json("https://develop.roblox.com/v1/user/universes?limit=50&sortOrder=Desc").await?;
     let mut out = projects_from(&mine, "", 0);
@@ -1093,7 +1093,7 @@ pub struct Uploaded {
 /// Uploads a file as a new asset with the player's Open Cloud key and waits for its id.
 #[tauri::command]
 pub async fn studio_upload(path: String) -> Res<Uploaded> {
-    let key = api_key().ok_or("Сначала добавь ключ Open Cloud")?;
+    let key = api_key().ok_or("Сначала нужен ключ Open Cloud")?;
     let p = PathBuf::from(&path);
     let (kind, mime) = asset_kind(&ext_of(&p)).ok_or("Такой файл Roblox не принимает")?;
     let bytes = tokio::fs::read(&p).await.ctx("Не удалось прочитать файл")?;
@@ -1105,7 +1105,7 @@ pub async fn studio_upload(path: String) -> Res<Uploaded> {
     let creator = if group > 0 {
         serde_json::json!({ "groupId": group.to_string() })
     } else {
-        let me = crate::auth::account().ok_or("Войди в аккаунт Roblox: ассет загрузится на него")?;
+        let me = crate::auth::account().ok_or("Нужен вход в аккаунт Roblox: ассет загружается на него")?;
         serde_json::json!({ "userId": me.id.to_string() })
     };
     let request = serde_json::json!({
@@ -1129,7 +1129,7 @@ pub async fn studio_upload(path: String) -> Res<Uploaded> {
     let status = resp.status().as_u16();
     let body: serde_json::Value = resp.json().await.unwrap_or_default();
     if status == 401 || status == 403 {
-        return Err("Ключ не подходит: проверь, что у него есть доступ assets (чтение и запись) и твой IP разрешён".into());
+        return Err("Ключ не подходит: проверьте, что у него есть доступ assets (чтение и запись) и текущий IP разрешён".into());
     }
     if !(200..300).contains(&status) {
         let msg = body["message"].as_str().unwrap_or("");
@@ -1230,7 +1230,7 @@ pub fn studio_rojo_state() -> RojoState {
 /// Starts `rojo serve` in a project folder (one at a time).
 #[tauri::command]
 pub fn studio_rojo_start(folder: String) -> Res<RojoState> {
-    let exe = find_rojo().ok_or("Rojo не найден. Установи его (например, через Rokit) и попробуй снова")?;
+    let exe = find_rojo().ok_or("Rojo не найден. Установите его (например, через Rokit) и повторите")?;
     let dir = PathBuf::from(&folder);
     let has_project = std::fs::read_dir(&dir)
         .map(|rd| rd.flatten().any(|e| e.file_name().to_string_lossy().ends_with(".project.json")))
@@ -1269,7 +1269,7 @@ pub fn studio_rojo_start(folder: String) -> Res<RojoState> {
         }
     }
     if let Ok(Some(status)) = child.try_wait() {
-        return Err(format!("Rojo сразу закрылся ({status}). Проверь проект"));
+        return Err(format!("Rojo сразу закрылся ({status}). Проверьте проект"));
     }
     if let Ok(mut g) = ROJO.lock() {
         *g = Some(Rojo { child, folder: folder.clone(), port });

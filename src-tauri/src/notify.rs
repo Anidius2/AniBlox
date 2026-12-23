@@ -34,6 +34,16 @@ pub struct Note {
     pub wish: Option<WishNote>,
     /// Roblox crashed: the game and server it was on, to rejoin
     pub crash: Option<CrashNote>,
+    /// a favourite game got an update
+    pub game: Option<GameNote>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct GameNote {
+    pub place_id: u64,
+    pub name: String,
+    pub icon: String,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -192,7 +202,7 @@ pub fn start(app: &AppHandle) {
                             if !own {
                                 crate::hooks::friend_playing(&f);
                             }
-                            let n = Note { friend: Some(f), text: None, joinable, own, update: None, wish: None, crash: None };
+                            let n = Note { friend: Some(f), text: None, joinable, own, update: None, wish: None, crash: None, game: None };
                             remember(&app, &n);
                             fresh.push(n);
                         }
@@ -215,13 +225,13 @@ pub fn start(app: &AppHandle) {
 
 /// A short message in the pop-up corner (hotkey feedback). Call off the main thread.
 pub fn info(app: &AppHandle, text: String) {
-    app.state::<NotifyHub>().push(Note { friend: None, text: Some(text), joinable: false, own: false, update: None, wish: None, crash: None });
+    app.state::<NotifyHub>().push(Note { friend: None, text: Some(text), joinable: false, own: false, update: None, wish: None, crash: None, game: None });
     show(app);
 }
 
 /// A wishlist item went on sale / got cheaper (from the wishlist check, off the main thread).
 pub fn wish(app: &AppHandle, text: String, icon: String, url: String) {
-    let n = Note { friend: None, text: None, joinable: false, own: false, update: None, wish: Some(WishNote { text, icon, url }), crash: None };
+    let n = Note { friend: None, text: None, joinable: false, own: false, update: None, wish: Some(WishNote { text, icon, url }), crash: None, game: None };
     remember(app, &n);
     app.state::<NotifyHub>().push(n);
     show(app);
@@ -229,10 +239,20 @@ pub fn wish(app: &AppHandle, text: String, icon: String, url: String) {
 
 /// "A new AniBlox is out" pop-up (from the start-up check, off the main thread).
 pub fn update_available(app: &AppHandle, u: crate::system::AppUpdate) {
-    let n = Note { friend: None, text: None, joinable: false, own: false, update: Some(u), wish: None, crash: None };
+    let n = Note { friend: None, text: None, joinable: false, own: false, update: Some(u), wish: None, crash: None, game: None };
     remember(app, &n);
     app.state::<NotifyHub>().push(n);
     show(app);
+}
+
+/// A favourite game was updated (from the game update check, off the main thread).
+pub fn game_updated(app: &AppHandle, g: GameNote) {
+    let n = Note { friend: None, text: None, joinable: false, own: false, update: None, wish: None, crash: None, game: Some(g) };
+    remember(app, &n);
+    if app.state::<SettingsStore>().get().notify.game_updates {
+        app.state::<NotifyHub>().push(n);
+        show(app);
+    }
 }
 
 /// Roblox ended with an error (from the launch watcher, off the main thread): "rejoin" pop-up.
@@ -247,7 +267,7 @@ pub fn crash(app: &AppHandle, code: u32) {
             None => (0, String::new(), String::new(), String::new()),
         }
     };
-    let n = Note { friend: None, text: None, joinable: false, own: false, update: None, wish: None, crash: Some(CrashNote { place_id, job_id, name, icon, code: format!("{code:#x}") }) };
+    let n = Note { friend: None, text: None, joinable: false, own: false, update: None, wish: None, crash: Some(CrashNote { place_id, job_id, name, icon, code: format!("{code:#x}") }), game: None };
     remember(app, &n);
     app.state::<NotifyHub>().push(n);
     show(app);
@@ -357,6 +377,7 @@ pub async fn notify_test(app: AppHandle) -> Res<()> {
         update: None,
         wish: None,
         crash: None,
+        game: None,
     });
     show(&app);
     Ok(())

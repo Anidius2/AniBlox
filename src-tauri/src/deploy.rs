@@ -153,7 +153,7 @@ async fn rank_mirrors(client: &reqwest::Client) -> Res<Vec<&'static str>> {
     }
     found.sort_by_key(|(t, _)| *t);
     if found.is_empty() {
-        return Err("Серверы загрузки Roblox недоступны. Проверь интернет.".into());
+        return Err("Серверы загрузки Roblox недоступны. Проверьте подключение.".into());
     }
     Ok(found.into_iter().map(|(_, m)| m).collect())
 }
@@ -408,7 +408,7 @@ pub async fn ensure(settings: &Settings, force: bool, report: Report<'_>) -> Res
     let versions = versions_dir(settings);
     let dir = versions.join(&guid);
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).ctx("Не удалось создать папку Roblox (проверь диск и права)")?;
+    std::fs::create_dir_all(&dir).ctx("Не удалось создать папку Roblox (проверьте диск и права)")?;
     let count = packages.len().max(1) as f64;
     for (i, pkg) in packages.iter().enumerate() {
         report("extract", Some(i as f64 / count));

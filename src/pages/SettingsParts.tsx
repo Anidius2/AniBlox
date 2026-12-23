@@ -119,7 +119,7 @@ export function RobloxGraphics() {
   const locked = status?.robloxRunning;
   return (
     <section className="tile">
-      {locked && <p className="warn small">{L("Закрой Roblox, чтобы менять эти настройки.", "Close Roblox to change these.")}</p>}
+      {locked && <p className="warn small">{L("Для изменения этих настроек закройте Roblox.", "Close Roblox to change these.")}</p>}
       {s.quality != null && (
         <div className="setting setting--col">
           <span className="strong">{L("Качество графики", "Graphics quality")}</span>
@@ -185,7 +185,7 @@ export function Updates() {
     try {
       const u = await api.checkAppUpdate();
       setFound(u);
-      if (!u) toast(L("У тебя последняя версия", "You're up to date"), "ok");
+      if (!u) toast(L("Установлена последняя версия", "Up to date"), "ok");
     } catch (e) {
       fail(e);
     } finally {
@@ -213,7 +213,7 @@ export function Updates() {
   );
 }
 
-/** Pop-ups: a friend started playing. */
+/** Pop-ups: a friend started playing, a favourite game got an update. */
 export function Notifications() {
   const { L, settings, update, account, fail } = useStore();
   if (!settings) return null;
@@ -227,6 +227,13 @@ export function Notifications() {
           {!account && <span className="muted small">{L("Нужен вход в аккаунт Roblox", "Needs a Roblox sign-in")}</span>}
         </div>
         <Toggle on={n.friends} label="friends" onChange={(v) => set({ friends: v })} />
+      </div>
+      <div className="setting">
+        <div className="setting__text">
+          <span className="strong">{L("Игра из избранного обновилась", "A favourite game got an update")}</span>
+          <span className="muted small">{L("Не чаще раза в 12 часов на игру", "At most once every 12 hours per game")}</span>
+        </div>
+        <Toggle on={n.gameUpdates} label="game updates" onChange={(v) => set({ gameUpdates: v })} />
       </div>
       <div className="setting">
         <span className="strong">{L("Спрашивать перед заходом к другу", "Ask before joining a friend")}</span>
@@ -294,7 +301,7 @@ export function Hotkeys() {
         <div className="setting" key={id}>
           <span className="strong">{L(ru, en)}</span>
           <button className={`btn btn--ghost keycap ${wait === id ? "keycap--wait" : ""}`} onClick={() => setWait(wait === id ? null : id)}>
-            {wait === id ? L("Нажми сочетание…", "Press the keys…") : keys[id] || L("Выключено", "Off")}
+            {wait === id ? L("Нажмите сочетание…", "Press the keys…") : keys[id] || L("Выключено", "Off")}
           </button>
         </div>
       ))}
@@ -330,7 +337,7 @@ export function NetCheck() {
       found.push({
         level: "warn",
         title: L(`Roblox идёт через VPN «${r.robloxVia}»`, `Roblox goes through the VPN "${r.robloxVia}"`),
-        tip: L("Добавь RobloxPlayerBeta.exe в исключения VPN (раздельное туннелирование) — пинг станет ниже.", "Add RobloxPlayerBeta.exe to the VPN's exclusions (split tunneling) to lower the ping."),
+        tip: L("Добавьте RobloxPlayerBeta.exe в исключения VPN (раздельное туннелирование) — пинг снизится.", "Add RobloxPlayerBeta.exe to the VPN's exclusions (split tunneling) to lower the ping."),
       });
     } else if (r.vpns.length) {
       found.push({ level: "ok", title: L(`VPN включён (${r.vpns.join(", ")}), но Roblox идёт напрямую`, `A VPN is on (${r.vpns.join(", ")}), but Roblox goes direct`) });
@@ -347,7 +354,7 @@ export function NetCheck() {
       found.push({
         level: "warn",
         title: L("Включён системный прокси", "A system proxy is on"),
-        tip: L(`${r.proxy} — через него идут загрузки Roblox. Если он не нужен, выключи.`, `${r.proxy} — Roblox downloads go through it. Turn it off if you don't need it.`),
+        tip: L(`${r.proxy} — через него идут загрузки Roblox. Если он не нужен, отключите его.`, `${r.proxy} — Roblox downloads go through it. Turn it off if not needed.`),
         action: { label: L("Настройки прокси", "Proxy settings"), run: () => void api.netOpenSettings("proxy").catch(fail) },
       });
     }
@@ -364,14 +371,14 @@ export function NetCheck() {
       found.push({
         level: "info",
         title: L(`Запущено: ${other.join(", ")}`, `Running: ${other.join(", ")}`),
-        tip: L("Если Roblox тормозит, добавь его в исключения этих программ.", "If Roblox lags, add it to these programs' exclusions."),
+        tip: L("При задержках в Roblox добавьте его в исключения этих программ.", "If Roblox lags, add it to these programs' exclusions."),
       });
     }
     if (r.httpMs == null) {
       found.push({
         level: "warn",
         title: L("Roblox не ответил", "Roblox didn't answer"),
-        tip: L("Проверь интернет. Если Roblox открывается только с VPN, доступ режет провайдер.", "Check the internet. If Roblox only opens with a VPN, the provider is blocking it."),
+        tip: L("Проверьте подключение. Если Roblox открывается только с VPN, доступ ограничен провайдером.", "Check the connection. If Roblox only opens with a VPN, the provider is blocking it."),
       });
     } else {
       const ms = r.httpMs;

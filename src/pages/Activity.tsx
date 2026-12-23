@@ -80,7 +80,7 @@ export function Activity() {
             <>
               <div className="now__art">{g?.icon ? <img src={g.icon} alt="" /> : <Icon name="activity" size={30} />}</div>
               <div className="now__body">
-                <span className="eyebrow">{session.status === "joining" ? L("Заходишь", "Joining") : L("Сейчас играешь", "Now playing")}</span>
+                <span className="eyebrow">{session.status === "joining" ? L("Подключение", "Joining") : L("Сейчас в игре", "Now playing")}</span>
                 <h2 className="ellipsis">{g?.name || `Place ${session.placeId}`}</h2>
                 {g?.creator && <span className="muted small">by {g.creator}</span>}
                 <div className="facts-row">
@@ -101,7 +101,7 @@ export function Activity() {
           ) : (
             <div className="now__idle">
               <Icon name="activity" size={28} />
-              <span className="strong">{L("Сейчас ты не в игре", "You're not in a game")}</span>
+              <span className="strong">{L("Не в игре", "Not in a game")}</span>
             </div>
           )}
         </section>
@@ -132,7 +132,7 @@ export function Activity() {
           )}
         </div>
         {history.length === 0 ? (
-          <p className="empty">{L("Пока пусто. История пишется, когда играешь через AniBlox.", "Empty for now. It fills up as you play through AniBlox.")}</p>
+          <p className="empty">{L("История пуста. Записываются игры, запущенные через AniBlox.", "History is empty. Games launched through AniBlox are recorded.")}</p>
         ) : (
           <div className="hist">
             {history.slice(0, shown).map((h, i) => (

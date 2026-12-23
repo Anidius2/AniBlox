@@ -51,7 +51,7 @@ mod imp {
                         let _ = CloseHandle(HANDLE(h as *mut _));
                     }
                 }
-                return Err("Roblox уже запущен. Закрой все окна Roblox — тогда несколько окон заработают.".into());
+                return Err("Roblox уже запущен. Закройте все окна Roblox — после этого несколько окон заработают.".into());
             }
         }
         *held = got;

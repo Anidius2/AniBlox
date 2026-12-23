@@ -458,7 +458,7 @@ pub async fn mods_emoji(key: String) -> Res<String> {
             let bytes = crate::deploy::http().get(url).send().await.ctx("Нет связи с GitHub")?.error_for_status().ctx("Шрифт эмодзи не скачался")?.bytes().await.ctx("Шрифт эмодзи")?;
             // a font, not an error page
             if bytes.len() < 10_000 || !(bytes.starts_with(&[0, 1, 0, 0]) || bytes.starts_with(b"OTTO") || bytes.starts_with(b"true")) {
-                return Err("Скачался не шрифт — попробуй позже".into());
+                return Err("Скачался не шрифт — повторите позже".into());
             }
             std::fs::create_dir_all(path.parent().unwrap()).ctx("Папка AniBlox")?;
             std::fs::write(&path, &bytes).ctx("Шрифт эмодзи")?;

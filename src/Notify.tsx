@@ -28,7 +28,7 @@ export function Notify() {
   const next = useCallback(async () => {
     const n = await api.notifyNext().catch(() => null);
     if (!n) return void getCurrentWindow().destroy();
-    left.current = n.update || n.crash ? UPDATE_MS : n.friend || n.wish ? SHOW_MS : INFO_MS;
+    left.current = n.update || n.crash ? UPDATE_MS : n.friend || n.wish || n.game ? SHOW_MS : INFO_MS;
     setAsking(false);
     setLeaving(false);
     setNote(n);
@@ -57,7 +57,7 @@ export function Notify() {
 
   useEffect(() => {
     if (!note || !settings) return;
-    if ((note.friend || note.update || note.wish || note.crash) && settings.notify.sound && settings.sounds) sfx.notify();
+    if ((note.friend || note.update || note.wish || note.crash || note.game) && settings.notify.sound && settings.sounds) sfx.notify();
     const timer = setInterval(() => {
       if (hover.current || asking) return;
       left.current -= 250;
@@ -74,7 +74,7 @@ export function Notify() {
         <div className="note__avatar note__avatar--brand"><span className="note__mark note__mark--big"><span /><span /><span /><span /></span></div>
         <div className="note__body">
           <span className="note__title">{L("Вышел AniBlox", "AniBlox")} {note.update.version}{L("", " is out")}</span>
-          <span className="note__hint">{L("Нажми, чтобы посмотреть, что нового", "Click to see what's new")}</span>
+          <span className="note__hint">{L("Открыть список изменений", "Open the changelog")}</span>
         </div>
         <button className="note__x" aria-label={L("Закрыть", "Close")} onClick={(e) => { e.stopPropagation(); dismiss(); }}><Icon name="close" size={14} /></button>
         <span className="note__bar" style={{ animationDuration: `${UPDATE_MS}ms` }} />
@@ -100,6 +100,24 @@ export function Notify() {
       </div>
     );
   }
+  if (note.game) {
+    const g = note.game;
+    const play = () => { void api.notifyJoin(g.placeId, "").catch(() => {}); dismiss(); };
+    return (
+      <div className={`note note--click note--game ${leaving ? "note--out" : ""}`} key={`game${g.placeId}`} onMouseEnter={() => (hover.current = true)} onMouseLeave={() => (hover.current = false)} onClick={play}>
+        <div className="note__avatar note__avatar--item">{g.icon ? <img src={g.icon} alt="" /> : <Icon name="games" size={26} />}<span className="note__heart note__heart--game"><Icon name="refresh" size={11} /></span></div>
+        <div className="note__body">
+          <span className="note__title">{L("Игра обновилась", "Game updated")}</span>
+          <span className="note__text ellipsis">{g.name}</span>
+          <div className="note__btns">
+            <button className="btn btn--small" onClick={(e) => { e.stopPropagation(); play(); }}>{L("Играть", "Play")}</button>
+          </div>
+        </div>
+        <button className="note__x" aria-label={L("Закрыть", "Close")} onClick={(e) => { e.stopPropagation(); dismiss(); }}><Icon name="close" size={14} /></button>
+        <span className="note__bar" style={{ animationDuration: `${SHOW_MS}ms` }} />
+      </div>
+    );
+  }
   if (note.wish) {
     const w = note.wish;
     const open = () => { void openUrl(w.url).catch(() => {}); dismiss(); };
@@ -109,7 +127,7 @@ export function Notify() {
         <div className="note__body">
           <span className="note__title">{L("Желаемое", "Wishlist")}</span>
           <span className="note__text">{w.text}</span>
-          <span className="note__hint">{L("Нажми, чтобы открыть", "Click to open")}</span>
+          <span className="note__hint">{L("Открыть страницу", "Open the page")}</span>
         </div>
         <button className="note__x" aria-label={L("Закрыть", "Close")} onClick={(e) => { e.stopPropagation(); dismiss(); }}><Icon name="close" size={14} /></button>
         <span className="note__bar" style={{ animationDuration: `${SHOW_MS}ms` }} />
@@ -157,7 +175,7 @@ export function Notify() {
         <div className="note__body">
           <span className="note__title ellipsis">{who}{f.displayName && f.displayName !== f.name && <span className="muted"> @{f.name}</span>}</span>
           <span className="note__text">{note.own ? L("играет с другого устройства в", "is playing on another device:") : L("играет в", "is playing")} <b className="ellipsis">{f.game}</b></span>
-          <span className="note__hint">{note.joinable ? L("Нажми, чтобы зайти", "Click to join") : L("Сервер закрыт для входа", "Their server can't be joined")}</span>
+          <span className="note__hint">{note.joinable ? L("Зайти на сервер", "Join the server") : L("Сервер закрыт для входа", "Their server can't be joined")}</span>
         </div>
       )}
 

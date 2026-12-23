@@ -52,7 +52,7 @@ export function GamePicker({ profile, games, onSave, onClose }: {
       <div className="modal__box picker" onClick={(e) => e.stopPropagation()}>
         <div className="picker__head">
           <h2>{L("Игры с профилем", "Games with profile")} «{profile}»</h2>
-          <p className="muted small">{L("Когда заходишь в эти игры, включается этот профиль.", "Joining these games switches to this profile.")}</p>
+          <p className="muted small">{L("При входе в эти игры включается этот профиль.", "Joining these games switches to this profile.")}</p>
         </div>
 
         {picked.length > 0 && (

@@ -95,7 +95,7 @@ pub fn shortcut_file_name(name: &str) -> String {
 
 #[tauri::command]
 pub async fn create_shortcut(place_id: u64, name: String, universe_id: Option<u64>) -> Res<String> {
-    let dir = desktop().ok_or("Не нашёл рабочий стол")?;
+    let dir = desktop().ok_or("Рабочий стол не найден")?;
     std::fs::create_dir_all(data_dir().join("Shortcuts")).ctx("Папка значков")?;
     let ico = game_icon_ico(place_id, universe_id).await;
     let file = dir.join(shortcut_file_name(&name));

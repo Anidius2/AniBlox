@@ -27,6 +27,8 @@ pub struct Settings {
     /// the question existed count as answered: those players turned it on themselves)
     #[serde(default = "answered")]
     pub links_asked: bool,
+    /// the offer to move flags and mods over from Bloxstrap / Fishstrap was answered
+    pub import_asked: bool,
     /// several Roblox windows at once (off by default, warned about)
     pub multi_instance: bool,
     pub animations: bool,
@@ -81,6 +83,7 @@ impl Default for Settings {
             channel: "production".into(),
             handle_links: false,
             links_asked: false,
+            import_asked: false,
             multi_instance: false,
             animations: true,
             glass: true,
@@ -177,11 +180,13 @@ pub struct NotifySettings {
     /// ask before joining a friend from a pop-up
     pub confirm_join: bool,
     pub sound: bool,
+    /// a favourite game got an update
+    pub game_updates: bool,
 }
 
 impl Default for NotifySettings {
     fn default() -> Self {
-        Self { friends: false, confirm_join: true, sound: true }
+        Self { friends: false, confirm_join: true, sound: true, game_updates: true }
     }
 }
 

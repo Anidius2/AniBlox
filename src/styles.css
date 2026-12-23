@@ -1370,6 +1370,8 @@ html.no-glass .pal__box { background: var(--panel) !important; border-color: var
 
 /* the crash pop-up */
 .note__heart--crash { background: #e5484d; color: #fff; }
+.note__heart--game { background: var(--ok); color: #fff; }
+.note__heart--game path { fill: none; }
 
 /* ---------- the bell: notification centre ---------- */
 .bell { position: relative; }
@@ -1614,3 +1616,10 @@ input[type="number"] { -moz-appearance: textfield; }
 .linksask li { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
 .linksask svg { color: var(--accent-hi); flex: none; }
 .linksask__act { display: flex; gap: 10px; flex-wrap: wrap; }
+
+/* first-start offer to move over from Bloxstrap / Fishstrap */
+.importask { display: flex; flex-direction: column; gap: 8px; }
+.importask__row { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; padding: 12px 14px; border-radius: var(--r-md); border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; text-align: left; transition: transform .15s var(--spring), border-color .15s; }
+.importask__row:hover:not(:disabled) { border-color: var(--accent); transform: translateY(-1px); }
+.importask__row:disabled { opacity: .6; cursor: default; }
+.importask__row svg { color: var(--muted); }

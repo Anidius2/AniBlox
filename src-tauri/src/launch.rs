@@ -375,7 +375,7 @@ pub async fn resolve_link(input: &str) -> Res<String> {
         let code = query_param(l, "code").ok_or("В ссылке нет кода приглашения")?;
         let kind = query_param(l, "type").unwrap_or_else(|| "Server".into());
         if !crate::auth::is_signed_in() {
-            return Err("Такие ссылки Roblox открывает только для аккаунта — войди в AniBlox (кнопка «Войти» сверху)".into());
+            return Err("Такие ссылки Roblox открывает только для аккаунта — войдите в AniBlox (кнопка «Войти» сверху)".into());
         }
         let v = crate::auth::post_json("https://apis.roblox.com/sharelinks/v1/resolve-link", &serde_json::json!({ "linkId": code, "linkType": kind }), &[]).await?;
         let ps = &v["privateServerInviteData"];
@@ -493,7 +493,7 @@ pub async fn reinstall_roblox(app: AppHandle) -> Res<String> {
     }
     if procs::roblox_running() {
         hub.busy.store(false, Ordering::SeqCst);
-        return Err("Сначала закрой Roblox".into());
+        return Err("Сначала закройте Roblox".into());
     }
     let settings = app.state::<SettingsStore>().get();
     let report = |phase: &str, p: Option<f64>| {

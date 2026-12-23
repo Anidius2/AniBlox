@@ -33,8 +33,8 @@ export function LinksAsk() {
     <GuideWindow open={open} onClose={() => setClosed(true)} icon="link" title={L("Запускать Roblox через AniBlox?", "Start Roblox through AniBlox?")}>
       <p className="muted">
         {L(
-          "Тогда кнопка «Играть» на сайте Roblox и ярлыки Roblox на рабочем столе и в «Пуске» будут открывать игру через AniBlox — с твоими флагами, модами и статусом в Discord.",
-          "Then “Play” on the Roblox website and the Roblox shortcuts on your desktop and in Start open the game through AniBlox — with your flags, mods and Discord status.",
+          "Кнопка «Играть» на сайте Roblox и ярлыки Roblox на рабочем столе и в «Пуске» будут запускать игру через AniBlox — с флагами, модами и статусом в Discord.",
+          "“Play” on the Roblox website and the Roblox shortcuts on the desktop and in Start will launch the game through AniBlox — with flags, mods and Discord status.",
         )}
       </p>
       <ul className="linksask">

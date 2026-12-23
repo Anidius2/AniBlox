@@ -271,7 +271,7 @@ fn tell(app: &AppHandle, changes: &[(Wish, Change)]) {
         let text = match c {
             Change::OnSale => if ru { format!("«{}» снова в продаже: {price}", w.item.name) } else { format!("\"{}\" is on sale again: {price}", w.item.name) },
             Change::Cheaper(old) => if ru { format!("«{}» подешевела: {old} → {price}", w.item.name) } else { format!("\"{}\" got cheaper: {old} → {price}", w.item.name) },
-            Change::Target => if ru { format!("«{}» по твоей цене: {price}", w.item.name) } else { format!("\"{}\" hit your price: {price}", w.item.name) },
+            Change::Target => if ru { format!("«{}» по заданной цене: {price}", w.item.name) } else { format!("\"{}\" hit your price: {price}", w.item.name) },
         };
         crate::notify::wish(app, text, w.item.icon.clone(), page_url(&w.item));
     }

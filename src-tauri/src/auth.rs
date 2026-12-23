@@ -155,7 +155,7 @@ pub async fn get_json(url: &str) -> Res<serde_json::Value> {
     }
     let resp = req.send().await.ctx("Roblox API")?;
     if resp.status().as_u16() == 429 {
-        return Err("Roblox просит подождать (слишком много запросов). Попробуй через минуту.".into());
+        return Err("Roblox просит подождать (слишком много запросов). Повторите через минуту.".into());
     }
     resp.error_for_status().ctx("Roblox API")?.json().await.ctx("Roblox API")
 }
@@ -185,7 +185,7 @@ async fn post_raw(cookie: &str, owner: u64, url: &str, body: &serde_json::Value,
             }
         }
         match resp.status().as_u16() {
-            401 => return Err("Вход в Roblox устарел — войди в этот аккаунт заново".into()),
+            401 => return Err("Вход в Roblox устарел — войдите в этот аккаунт заново".into()),
             429 => return Err("Roblox просит подождать (слишком много запросов)".into()),
             _ => return Ok(resp),
         }

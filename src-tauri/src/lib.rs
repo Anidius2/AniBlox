@@ -11,6 +11,9 @@ mod games;
 mod hotkeys;
 mod launch;
 mod mods;
+mod modsets;
+mod importer;
+mod gameupdates;
 mod multi;
 mod notify;
 mod procs;
@@ -121,6 +124,7 @@ pub fn run() {
             notify::start(app.handle());
             hooks::start(app.handle());
             wishlist::start(app.handle());
+            gameupdates::start(app.handle());
             jumplist::refresh(app.handle());
             shots::start(app.handle());
             studio::start(app.handle());
@@ -147,6 +151,14 @@ pub fn run() {
             system::open_folder,
             tray::tray_lang,
             uninstall::open_uninstaller,
+            modsets::modsets_get,
+            modsets::modsets_switch,
+            modsets::modsets_create,
+            modsets::modsets_rename,
+            modsets::modsets_delete,
+            modsets::modsets_restore,
+            importer::import_sources,
+            importer::import_run,
             tray::tray_menu_ready,
             tray::tray_menu_place,
             tray::tray_menu_hide,

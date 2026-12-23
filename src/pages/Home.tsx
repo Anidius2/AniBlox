@@ -244,7 +244,7 @@ export function Home() {
         {!anything && !drag ? (
           <div className="empty-row pop">
             <Icon name="games" size={20} />
-            <span>{L("Здесь появятся игры, в которые ты играешь. Можно перетащить сюда любую игру из поиска.", "Games you play show up here. You can also drag any game here from search.")}</span>
+            <span>{L("Здесь появляются запущенные игры. Игру из поиска можно перетащить сюда.", "Launched games appear here. A game from search can be dragged here.")}</span>
           </div>
         ) : (
           <div className="strip">
@@ -260,8 +260,8 @@ export function Home() {
           <div className="invite pop">
             <Icon name="user" size={22} />
             <div className="grow">
-              <div className="strong">{L("Друзья, регионы серверов, твой профиль", "Friends, server regions, your profile")}</div>
-              <div className="muted small">{L("Войди в аккаунт Roblox — это необязательно", "Sign in to Roblox — optional")}</div>
+              <div className="strong">{L("Друзья, регионы серверов, профиль", "Friends, server regions, profile")}</div>
+              <div className="muted small">{L("Вход в аккаунт Roblox — необязательно", "Sign in to Roblox — optional")}</div>
             </div>
             <button className="btn" onClick={() => void api.login().catch(fail)}>{L("Войти", "Sign in")}</button>
           </div>

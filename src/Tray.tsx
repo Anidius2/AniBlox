@@ -123,7 +123,7 @@ export function Tray() {
             <span className="tm__gtext">
               <b>{st.game.name || L("Игра", "Game")}</b>
               <small>
-                {st.game.inGame ? <><i className="tm__dot" />{L("Играешь", "Playing")} · {ago(st.game.at)}</> : <>{L("Последняя игра", "Last played")}{st.game.at ? ` · ${ago(st.game.at)}${L(" назад", " ago")}` : ""}</>}
+                {st.game.inGame ? <><i className="tm__dot" />{L("В игре", "Playing")} · {ago(st.game.at)}</> : <>{L("Последняя игра", "Last played")}{st.game.at ? ` · ${ago(st.game.at)}${L(" назад", " ago")}` : ""}</>}
               </small>
             </span>
           </div>

@@ -113,7 +113,7 @@ export function Gallery({ history }: { history: HistoryEntry[] }) {
         <div className="tile shots__empty">
           <Icon name="star" size={28} />
           <span className="strong">{L("Скриншотов пока нет", "No screenshots yet")}</span>
-          <span className="muted small">{L("Всё, что ты снимешь в Roblox, появится здесь — разложенное по играм.", "Everything you capture in Roblox lands here, sorted by game.")}</span>
+          <span className="muted small">{L("Скриншоты из Roblox появляются здесь, по играм.", "Roblox screenshots appear here, sorted by game.")}</span>
         </div>
       )}
       {groups.map((g, gi) => (

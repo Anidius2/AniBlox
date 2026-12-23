@@ -4,6 +4,7 @@ import { FolderView } from "./pages/Folders";
 import { openPalette, Palette } from "./components/Palette";
 import { WhatsNew } from "./components/WhatsNew";
 import { LinksAsk } from "./components/LinksAsk";
+import { ImportAsk } from "./components/ImportAsk";
 import { Bell } from "./components/Bell";
 import { SelectionBar } from "./components/SelectionBar";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -160,7 +161,7 @@ function ContextMenu() {
 function ModeSwitch() {
   const { mode, switchMode, L, fail } = useStore();
   const on = mode === "studio";
-  const label = on ? L("Режим Studio — нажми, чтобы вернуться к играм", "Studio mode — click to go back to games") : L("Режим Studio", "Studio mode");
+  const label = on ? L("Режим Studio. Клик — вернуться к играм", "Studio mode. Click to return to games") : L("Режим Studio", "Studio mode");
   return (
     <button className={`modesw ${on ? "modesw--on" : ""}`} role="switch" aria-checked={on} aria-label={label} title={label}
       onClick={() => void switchMode(on ? "play" : "studio").catch(fail)}>
@@ -471,6 +472,7 @@ export function App() {
       <Palette />
       <WhatsNew />
       <LinksAsk />
+      <ImportAsk />
       <SelectionBar />
       <AvatarEditor />
       <Confirm />

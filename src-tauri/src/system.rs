@@ -68,12 +68,12 @@ pub async fn check_update(store: tauri::State<'_, SettingsStore>) -> Res<UpdateI
 #[tauri::command]
 pub async fn move_install_dir(store: tauri::State<'_, SettingsStore>, folder: String) -> Res<String> {
     if procs::roblox_running() {
-        return Err("Сначала закрой Roblox".into());
+        return Err("Сначала закройте Roblox".into());
     }
     let old = store.get().install_root();
     let picked = PathBuf::from(folder.trim());
     if !picked.is_absolute() {
-        return Err("Выбери папку на диске".into());
+        return Err("Выберите папку на диске".into());
     }
     let new = if picked.file_name().map(|n| n == "AniBlox Roblox").unwrap_or(false) { picked } else { picked.join("AniBlox Roblox") };
     if new == old {
@@ -85,7 +85,7 @@ pub async fn move_install_dir(store: tauri::State<'_, SettingsStore>, folder: St
     let root = new.to_string_lossy().into_owned();
     let (from, to) = (old.join("Versions"), new.join("Versions"));
     let moved = tokio::task::spawn_blocking(move || -> Res<()> {
-        std::fs::create_dir_all(&new).ctx("Не удалось создать папку (проверь права на диск)")?;
+        std::fs::create_dir_all(&new).ctx("Не удалось создать папку (проверьте права на диск)")?;
         if from.exists() {
             if to.exists() {
                 std::fs::remove_dir_all(&to).ctx("Папка занята")?;
@@ -137,7 +137,7 @@ pub async fn cache_info() -> CacheInfo {
 #[tauri::command]
 pub async fn clear_cache(kinds: Vec<String>) -> Res<u64> {
     if procs::roblox_running() && kinds.iter().any(|k| k != "downloads") {
-        return Err("Закрой Roblox, чтобы очистить его кэш и логи".into());
+        return Err("Закройте Roblox, чтобы очистить его кэш и логи".into());
     }
     tokio::task::spawn_blocking(move || {
         let mut freed = 0;
@@ -505,7 +505,7 @@ async fn install(app: &AppHandle, url: &str) -> Res<()> {
     let mut bytes: Vec<u8> = Vec::with_capacity(total as usize);
     report("download", 0, total);
     let mut last = std::time::Instant::now();
-    while let Some(chunk) = tokio::time::timeout(std::time::Duration::from_secs(20), resp.chunk()).await.map_err(|_| "Загрузка зависла — проверь интернет".to_string())?.ctx("Загрузка оборвалась")? {
+    while let Some(chunk) = tokio::time::timeout(std::time::Duration::from_secs(20), resp.chunk()).await.map_err(|_| "Загрузка зависла — проверьте подключение".to_string())?.ctx("Загрузка оборвалась")? {
         bytes.extend_from_slice(&chunk);
         if last.elapsed() > std::time::Duration::from_millis(120) {
             report("download", bytes.len() as u64, total);

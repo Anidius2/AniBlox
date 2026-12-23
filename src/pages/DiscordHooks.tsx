@@ -63,7 +63,7 @@ export function DiscordHooks() {
           </div>
         ) : (
           <>
-            <p className="muted small">{L("Уведомления приходят в твой канал Discord через вебхук.", "Notifications go to your Discord channel through a webhook.")}</p>
+            <p className="muted small">{L("Уведомления отправляются в канал Discord через вебхук.", "Notifications are sent to a Discord channel through a webhook.")}</p>
             <button className="btn hk__start" onClick={() => setHookGuide(true)}><Icon name="plus" size={15} /> {L("Подключить вебхук", "Connect a webhook")}</button>
           </>
         )}
@@ -74,7 +74,7 @@ export function DiscordHooks() {
           {[
             L("Discord → настройки канала (шестерёнка) → «Интеграции» → «Вебхуки»", "Discord → channel settings (gear) → Integrations → Webhooks"),
             L("«Новый вебхук» → «Копировать URL вебхука»", "“New Webhook” → “Copy Webhook URL”"),
-            L("Вставь ссылку сюда", "Paste the link here"),
+            L("Ссылка на вебхук", "Webhook link"),
           ].map((t, i) => <li key={i} style={{ ["--i" as string]: i }}><span className="kguide__num">{i + 1}</span><span>{t}</span></li>)}
         </ol>
         <form className="hk__row" onSubmit={(e) => { e.preventDefault(); void run("hook", async () => { setV(await api.hooksSetWebhook(hook)); setHook(""); setHookGuide(false); toast(L("Вебхук сохранён", "Webhook saved"), "ok"); }); }}>
@@ -135,11 +135,11 @@ function SigninWarn({ signedIn }: { signedIn: boolean }) {
         <div className="strong">{L("Прочитай перед включением", "Read before turning this on")}</div>
         <ul>
           <li>{L("Вход шифруется на этом ПК (AES-256). В облаке шифр и ключ лежат отдельно; ключ Cloudflare никому не показывает. Утечка одного из них ничего не даёт.", "The sign-in is encrypted on this PC (AES-256). In the cloud the ciphertext and the key are kept apart; Cloudflare never shows the key. A leak of one of them gives nothing.")}</li>
-          <li>{L("Но если взломают сам аккаунт Cloudflare — там есть и то, и другое. Поставь на него сложный пароль и двухфакторку.", "But if the Cloudflare account itself is hacked, both are there. Give it a strong password and two-factor sign-in.")}</li>
+          <li>{L("Но если взломают сам аккаунт Cloudflare — там есть и то, и другое. Для него нужен сложный пароль и двухфакторная защита.", "But if the Cloudflare account itself is hacked, both are there. Give it a strong password and two-factor sign-in.")}</li>
           <li>{L("Roblox может заметить вход из дата-центра и завершить этот сеанс — тогда облако напишет в Discord, а AniBlox обновит вход сам.", "Roblox may notice a sign-in from a data centre and end that session — the cloud will say so in Discord, and AniBlox renews it by itself.")}</li>
           <li>{L("Если что-то пошло не так: Roblox → Настройки → Безопасность → «Выйти из всех сеансов». Это сразу обнуляет любой украденный вход.", "If anything goes wrong: Roblox → Settings → Security → “Log out of all other sessions”. That kills any stolen sign-in at once.")}</li>
         </ul>
-        {!signedIn && <div className="pad__error">{L("Сначала войди в аккаунт Roblox в AniBlox.", "Sign in to Roblox in AniBlox first.")}</div>}
+        {!signedIn && <div className="pad__error">{L("Сначала нужен вход в аккаунт Roblox в AniBlox.", "Sign in to Roblox in AniBlox first.")}</div>}
       </div>
     </div>
   );
@@ -180,7 +180,7 @@ function Cloud({ v, setV, busy, run, signedIn, confirm }: {
           }} />
           <div>
             <div className="strong">{L("Друзья, даже когда ПК выключен", "Friends even with the PC off")}</div>
-            <div className="muted small">{L("Для этого облаку нужен твой вход в Roblox", "The cloud needs your Roblox sign-in for that")}</div>
+            <div className="muted small">{L("Требуется вход в Roblox", "Requires a Roblox sign-in")}</div>
           </div>
         </label>
         <button className="btn btn--danger" disabled={!!busy} onClick={async () => {
@@ -194,16 +194,16 @@ function Cloud({ v, setV, busy, run, signedIn, confirm }: {
 
   const steps: [string, string, string?][] = [
     [L("Зарегистрируйся в Cloudflare", "Sign up at Cloudflare"), L("бесплатно, карта не нужна. Подтверди почту из письма", "free, no card needed. Confirm your email from the letter"), "https://dash.cloudflare.com/sign-up"],
-    [L("Открой «Workers & Pages» один раз", "Open “Workers & Pages” once"), L("если спросит имя поддомена — введи любое и нажми «Set up». Так Cloudflare включает Workers в аккаунте", "if it asks for a subdomain name, type any and click “Set up”. That turns Workers on for the account"), WORKERS_PAGE],
-    [L("Открой страницу токенов и нажми «Create token»", "Open the tokens page and click “Create token”"), L("это «My Profile → API Tokens». В новом виде: «Settings → User settings → API credentials → API tokens»", "that's “My Profile → API Tokens”. In the newer view: “Settings → User settings → API credentials → API tokens”"), TOKENS_PAGE],
+    [L("Откройте «Workers & Pages» один раз", "Open “Workers & Pages” once"), L("если запрашивается имя поддомена — введите любое и нажмите «Set up». Это включает Workers в аккаунте", "if a subdomain name is requested, enter any and click “Set up”. This turns Workers on for the account"), WORKERS_PAGE],
+    [L("Откройте страницу токенов и нажмите «Create token»", "Open the tokens page and click “Create token”"), L("это «My Profile → API Tokens». В новом виде: «Settings → User settings → API credentials → API tokens»", "that's “My Profile → API Tokens”. In the newer view: “Settings → User settings → API credentials → API tokens”"), TOKENS_PAGE],
     ["Token name", L("впиши «AniBlox»", "type “AniBlox”")],
-    [L("Внизу списка шаблонов нажми «Start from scratch»", "Below the templates click “Start from scratch”"), L("шаблон не нужен", "no template needed")],
-    [L("Выбери «Start with an Account policy»", "Pick “Start with an Account policy”"), L("не Zone и не User", "not Zone, not User")],
-    [L("Ресурсы: «Include» → твой аккаунт", "Resources: “Include” → your account"), L("в списке он один, обычно называется как твоя почта", "it's the only one, usually named after your email")],
-    [L("Права: найди и отметь две строки", "Permissions: find and tick two rows"), L("«Workers Scripts» → Edit и «Workers KV Storage» → Edit. Больше ничего не отмечай", "“Workers Scripts” → Edit and “Workers KV Storage” → Edit. Nothing else")],
+    [L("Внизу списка шаблонов нажмите «Start from scratch»", "Below the templates click “Start from scratch”"), L("шаблон не нужен", "no template needed")],
+    [L("Выберите «Start with an Account policy»", "Pick “Start with an Account policy”"), L("не Zone и не User", "not Zone, not User")],
+    [L("Ресурсы: «Include» → ваш аккаунт", "Resources: “Include” → the account"), L("в списке он один, обычно назван по адресу почты", "it's the only one, usually named after the email")],
+    [L("Права: найдите и отметьте две строки", "Permissions: find and tick two rows"), L("«Workers Scripts» → Edit и «Workers KV Storage» → Edit. Больше ничего не отмечай", "“Workers Scripts” → Edit and “Workers KV Storage” → Edit. Nothing else")],
     [L("«Token expiration» и «Client IP address filtering» не трогай", "Leave “Token expiration” and “Client IP address filtering” as they are"), L("со сроком токен потом перестанет работать, а IP облака заранее неизвестен", "a token with an end date stops working later, and the cloud's IP isn't known in advance")],
     [L("«Continue to summary» → «Create token»", "“Continue to summary” → “Create token”"), L("в сводке должно быть ровно два права из шага 8", "the summary should list exactly the two permissions from step 8")],
-    [L("Сразу скопируй токен", "Copy the token right away"), L("он начинается с cfut_ и показывается только один раз. Вставь его ниже", "it starts with cfut_ and is shown only once. Paste it below")],
+    [L("Сразу скопируйте токен", "Copy the token right away"), L("он начинается с cfut_ и показывается один раз. Вставьте его ниже", "it starts with cfut_ and is shown only once. Paste it below")],
   ];
 
 
@@ -229,7 +229,7 @@ function Cloud({ v, setV, busy, run, signedIn, confirm }: {
             <Toggle on={signin} label={L("Дать облаку вход в Roblox", "Give the cloud the Roblox sign-in")} onChange={setSignin} />
             <div>
               <div className="strong">{L("Друзья, даже когда ПК выключен", "Friends even with the PC off")}</div>
-              <div className="muted small">{L("Для этого облаку нужен твой вход в Roblox", "The cloud needs your Roblox sign-in for that")}</div>
+              <div className="muted small">{L("Требуется вход в Roblox", "Requires a Roblox sign-in")}</div>
             </div>
           </label>
           {signin && <SigninWarn signedIn={signedIn} />}

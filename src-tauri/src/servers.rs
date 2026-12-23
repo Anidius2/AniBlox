@@ -419,7 +419,7 @@ pub async fn pick(place_id: u64, exclude: Option<&str>, allowed: &[u64]) -> Res<
     }
     let free: Vec<&Server> = open.iter().copied().filter(|s| !avoid.contains(&s.id.as_str())).collect();
     if free.is_empty() {
-        return Err("Все свободные серверы — с друзьями. Отметь друга правым кликом, чтобы к нему можно было попадать".into());
+        return Err("Все свободные серверы — с друзьями. Разрешить попадание к другу можно через правый клик по нему".into());
     }
     // people in it, but some room left
     let lively: Vec<&Server> = free.iter().copied().filter(|s| s.playing > 0 && s.playing + 2 <= s.max_players).collect();

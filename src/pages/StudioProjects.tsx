@@ -159,7 +159,7 @@ export function Projects() {
         </div>
         {!account ? (
           <div className="empty-row">
-            <Icon name="user" size={18} /> {L("Войди в аккаунт Roblox, чтобы увидеть свои игры", "Sign in to Roblox to see your games")}
+            <Icon name="user" size={18} /> {L("Для списка своих игр нужен вход в аккаунт Roblox", "Sign in to Roblox to see your games")}
             <button className="btn" onClick={() => void api.login().catch(fail)}>{L("Войти", "Sign in")}</button>
           </div>
         ) : games === null ? (

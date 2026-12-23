@@ -6,6 +6,7 @@ import { isBusy, phaseText, useStore } from "../store";
 import { themes } from "../themes";
 import { DiscordHooks } from "./DiscordHooks";
 import { Hotkeys, NetCheck, Notifications, Pictures, RobloxGraphics, ThemeEditor, Toggle, Updates } from "./SettingsParts";
+import { ImportRow } from "../components/ImportAsk";
 
 export type SettingsTab = "look" | "graphics" | "roblox" | "notify" | "discord" | "keys" | "cache" | "net" | "updates" | "about";
 let pendingTab: SettingsTab | null = null;
@@ -208,6 +209,7 @@ export function SettingsPage() {
       {tab === "net" && <NetCheck />}
 
       {tab === "roblox" && <section className="tile">
+        <ImportRow />
         <div className="setting">
           <div className="setting__text">
             <span className="strong">{t("set.folder")}</span>
@@ -298,7 +300,7 @@ export function SettingsPage() {
         <div className="setting">
           <div className="setting__text">
             <span className="strong">{L("Удалить AniBlox", "Uninstall AniBlox")}</span>
-            <span className="muted small">{L("Ссылки Roblox и ярлыки вернутся как были.", "Roblox links and shortcuts go back to how they were.")}</span>
+            <span className="muted small">{L("Ссылки и ярлыки Roblox возвращаются стандартному клиенту", "Roblox links and shortcuts are returned to the standard client")}</span>
           </div>
           <button className="btn btn--danger" onClick={() => void api.openUninstaller().catch(fail)}><Icon name="trash" size={16} /> {L("Удалить", "Uninstall")}</button>
         </div>

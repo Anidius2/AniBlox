@@ -120,7 +120,7 @@ pub async fn avatar_image(redraw: bool) -> Res<String> {
         }
         tokio::time::sleep(Duration::from_millis(if i < 4 { 500 } else { 1000 })).await;
     }
-    Err("Roblox ещё рисует аватар — попробуй через пару секунд".into())
+    Err("Roblox ещё рисует аватар — повторите через пару секунд".into())
 }
 
 #[derive(Serialize, Clone, Debug, Default)]

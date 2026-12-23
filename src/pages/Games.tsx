@@ -343,7 +343,7 @@ export function Games() {
       {hits === null && <section>
         <h2 className="section-title">{L("Недавние", "Recent")}</h2>
         {games.length === 0 ? (
-          <p className="empty">{L("Сыграй во что-нибудь через AniBlox — игры появятся здесь.", "Play something through AniBlox and it shows up here.")}</p>
+          <p className="empty">{L("Здесь появляются игры, запущенные через AniBlox.", "Games launched through AniBlox appear here.")}</p>
         ) : (
           <div className="ggrid">{loose.map((g, i) => <RecentCard key={g.placeId} g={g} i={i} />)}</div>
         )}

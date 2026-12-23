@@ -100,7 +100,7 @@ export function Update() {
       {u === null && (
         <div className="upd__body">
           <h1>{L("Обновлений нет", "No updates")}</h1>
-          <p className="muted">{L("У тебя последняя версия AniBlox", "You have the latest AniBlox")} {status?.appVersion}</p>
+          <p className="muted">{L("Установлена последняя версия AniBlox", "The latest AniBlox is installed")} {status?.appVersion}</p>
           <div className="upd__btns"><button className="btn" onClick={close}>OK</button></div>
         </div>
       )}

@@ -261,7 +261,7 @@ pub async fn hooks_set_webhook(url: String) -> Res<View> {
 /// Sends a test card.
 #[tauri::command]
 pub async fn hooks_test() -> Res<()> {
-    let hook = open(&load().webhook).ok_or("Сначала вставь ссылку вебхука")?;
+    let hook = open(&load().webhook).ok_or("Сначала нужна ссылка вебхука")?;
     let (t, d) = if ru() {
         ("AniBlox на связи", "Уведомления будут приходить сюда.")
     } else {
@@ -414,7 +414,7 @@ pub fn wish_changes(changes: &[(crate::wishlist::Wish, crate::wishlist::Change)]
             let (title, desc) = match c {
                 crate::wishlist::Change::OnSale => if ru { (format!("Снова в продаже: {item}"), format!("Цена **{now}**")) } else { (format!("On sale again: {item}"), format!("Price **{now}**")) },
                 crate::wishlist::Change::Cheaper(old) => (if ru { format!("Подешевела: {item}") } else { format!("Cheaper: {item}") }, format!("~~{old} R$~~ → **{now}**")),
-                crate::wishlist::Change::Target => if ru { (format!("По твоей цене: {item}"), format!("Сейчас **{now}**")) } else { (format!("At your price: {item}"), format!("Now **{now}**")) },
+                crate::wishlist::Change::Target => if ru { (format!("По заданной цене: {item}"), format!("Сейчас **{now}**")) } else { (format!("At your price: {item}"), format!("Now **{now}**")) },
             };
             let mut e = json!({
                 "author": { "name": if ru { "Желаемое" } else { "Wishlist" } },
@@ -462,7 +462,7 @@ async fn cf(token: &str, method: reqwest::Method, path: &str, body: Option<Value
     if !status.is_success() || v["success"].as_bool() == Some(false) {
         let msg = v["errors"][0]["message"].as_str().unwrap_or("").to_string();
         return Err(match status.as_u16() {
-            401 | 403 => "Cloudflare не принял токен. Проверь, что у него есть права Workers Scripts: Edit и Workers KV Storage: Edit".into(),
+            401 | 403 => "Cloudflare не принял токен. Проверьте, что у него есть права Workers Scripts: Edit и Workers KV Storage: Edit".into(),
             _ => format!("Cloudflare: {}", if msg.is_empty() { status.to_string() } else { msg }),
         });
     }
@@ -505,7 +505,7 @@ async fn push_config(s: &Store) -> Res<()> {
 async fn deploy(s: &mut Store, signin: Option<(&str, u64)>) -> Res<()> {
     let c = s.cloud.clone().ok_or("Облако не подключено")?;
     let token = open(&c.token).ok_or("Токен Cloudflare не читается — подключи облако заново")?;
-    let hook = open(&s.webhook).ok_or("Сначала вставь ссылку вебхука")?;
+    let hook = open(&s.webhook).ok_or("Сначала нужна ссылка вебхука")?;
 
     // a new key every time: an old copy of the encrypted sign-in can't be opened with it
     let key = Aes256Gcm::generate_key(OsRng);
@@ -562,11 +562,11 @@ async fn deploy(s: &mut Store, signin: Option<(&str, u64)>) -> Res<()> {
 pub async fn cloud_connect(token: String, signin: bool) -> Res<View> {
     let token = token.trim().to_string();
     if token.len() < 20 {
-        return Err("Вставь токен Cloudflare целиком".into());
+        return Err("Вставьте токен Cloudflare целиком".into());
     }
     let mut s = load();
     if open(&s.webhook).is_none() {
-        return Err("Сначала вставь ссылку вебхука Discord".into());
+        return Err("Сначала нужна ссылка вебхука Discord".into());
     }
     let accounts = cf(&token, reqwest::Method::GET, "/accounts?per_page=5", None).await?;
     let account_id = accounts["result"][0]["id"].as_str().ok_or("У токена нет доступа ни к одному аккаунту Cloudflare")?.to_string();
@@ -583,7 +583,7 @@ pub async fn cloud_connect(token: String, signin: bool) -> Res<View> {
     s.cloud = Some(Cloud { account_id, namespace_id, token: seal(&token)?, with_signin: signin, ..Default::default() });
     let session = if signin { crate::auth::cookie().zip(crate::auth::accounts().active.map(|a| a.id)) } else { None };
     if signin && session.is_none() {
-        return Err("Чтобы облако видело друзей, войди в аккаунт Roblox в AniBlox".into());
+        return Err("Для списка друзей в облаке нужен вход в аккаунт Roblox в AniBlox".into());
     }
     let res = deploy(&mut s, session.as_ref().map(|(c, u)| (c.as_str(), *u))).await;
     if let Err(e) = res {
@@ -605,7 +605,7 @@ pub async fn cloud_set_signin(on: bool) -> Res<View> {
     if on {
         let (cookie, user) = crate::auth::cookie()
             .zip(crate::auth::accounts().active.map(|a| a.id))
-            .ok_or("Чтобы облако видело друзей, войди в аккаунт Roblox в AniBlox")?;
+            .ok_or("Для списка друзей в облаке нужен вход в аккаунт Roblox в AniBlox")?;
         if let Some(cl) = s.cloud.as_mut() {
             cl.with_signin = true;
         }

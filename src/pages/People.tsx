@@ -236,7 +236,7 @@ function ProfileView({ id, onBack }: { id: number; onBack: (() => void) | null }
                     </button>
                   )}
                   {account && account.id !== p.id && (
-                    <button className="btn btn--ghost" onClick={() => openAvatar({ likeUser: { id: p.id, name } })} title={L("Надеть его вещи, которые есть у тебя, и скопировать тело", "Wear their items you own and copy their body")}>
+                    <button className="btn btn--ghost" onClick={() => openAvatar({ likeUser: { id: p.id, name } })} title={L("Надеть его вещи из инвентаря и скопировать тело", "Wear their items from the inventory and copy their body")}>
                       <Icon name="user" size={15} /> {L("Примерить образ", "Try their look")}
                     </button>
                   )}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, type ModSettings, type ModsInfo } from "../api";
+import { api, type ModSet, type ModSets, type ModSettings, type ModsInfo } from "../api";
 import { Icon } from "../components/Icon";
 import { useStore } from "../store";
 import { GuideWindow } from "../components/GuideWindow";
@@ -97,7 +97,7 @@ export function Mods() {
       await api.modsImport(kind, file);
       await update({});
       load();
-      toast(L("Готово — применится при следующем запуске Roblox", "Done — applies on the next Roblox launch"), "ok");
+      toast(L("Применится при следующем запуске Roblox", "Applies on the next Roblox launch"), "ok");
     } catch (e) {
       fail(e);
     }
@@ -134,13 +134,13 @@ export function Mods() {
     try {
       if (kind === "shortcut") {
         setShortcut(await api.shortcutIconSet(png));
-        toast(settings.handleLinks ? L("Ярлык Roblox обновлён", "Roblox shortcut updated") : L("Сохранено — включи «Запускать Roblox через AniBlox», чтобы ярлык стал твоим", "Saved — turn on \"Run Roblox through AniBlox\" so the shortcut becomes yours"), "ok");
+        toast(settings.handleLinks ? L("Ярлык Roblox обновлён", "Roblox shortcut updated") : L("Сохранено. Ярлык изменится после включения «Запускать Roblox через AniBlox»", "Saved. The shortcut changes once \"Run Roblox through AniBlox\" is on"), "ok");
         return;
       }
       await api.modsImportPng(kind, png);
       await update({});
       load();
-      toast(L("Готово — применится при следующем запуске Roblox", "Done — applies on the next Roblox launch"), "ok");
+      toast(L("Применится при следующем запуске Roblox", "Applies on the next Roblox launch"), "ok");
     } catch (e) {
       fail(e);
     }
@@ -151,6 +151,8 @@ export function Mods() {
       <div className="headline">
         <h1>{L("Моды", "Mods")}</h1>
       </div>
+
+      <ModSetsBar reload={load} />
 
       <div className="mgrid">
         <section className="mod" data-filedrop="cursor">
@@ -519,5 +521,110 @@ function Cropper({ img, kind, onClose, onDone }: { img: ImageBitmap | null; kind
         </div>
       </div>
     </GuideWindow>
+  );
+}
+
+
+/**
+ * Mod sets: the picks and own files of this page under a name, switched with one click.
+ * What the page shows is always the active set; a new set starts as Roblox's own.
+ */
+function ModSetsBar({ reload }: { reload: () => void }) {
+  const { L, fail, update, openMenu, remember } = useStore();
+  const [sets, setSets] = useState<ModSets | null>(null);
+  const [naming, setNaming] = useState<{ mode: "new" | "copy" | "rename"; id: string; value: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => void api.modSets().then(setSets).catch(fail), [fail]);
+  if (!sets) return null;
+
+  const label = (s: ModSet) => s.name || L("Основной", "Main");
+  const active = sets.sets.find((s) => s.id === sets.active) ?? sets.sets[0];
+
+  /** Runs a change of sets, then brings the page (picks and own files) up to date. */
+  const run = async <T,>(job: () => Promise<T>): Promise<T | undefined> => {
+    if (busy) return undefined;
+    setBusy(true);
+    try {
+      const r = await job();
+      await update({}, { silent: true });
+      reload();
+      return r;
+    } catch (e) {
+      fail(e);
+      return undefined;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const switchTo = (id: string) => {
+    if (id === sets.active) return;
+    void run(async () => setSets((await api.modSetSwitch(id)).sets));
+  };
+
+  const finish = () => {
+    if (!naming) return;
+    const name = naming.value.trim();
+    if (!name) return setNaming(null);
+    const n = naming;
+    setNaming(null);
+    if (n.mode === "rename") return void api.modSetRename(n.id, name).then(setSets).catch(fail);
+    void run(async () => {
+      setSets((await api.modSetCreate(name, n.mode === "copy")).sets);
+    });
+  };
+
+  const remove = (set: ModSet) => {
+    if (sets.sets.length <= 1) return;
+    const index = sets.sets.findIndex((s) => s.id === set.id);
+    const wasActive = set.id === sets.active;
+    void run(async () => {
+      setSets((await api.modSetDelete(set.id)).sets);
+      remember(L(`Набор «${label(set)}» удалён`, `Set "${label(set)}" deleted`), async () => {
+        let back = await api.modSetRestore(set, index);
+        if (wasActive) back = (await api.modSetSwitch(set.id)).sets;
+        setSets(back);
+        await update({}, { silent: true });
+        reload();
+      });
+    });
+  };
+
+  const menu = (e: React.MouseEvent, set: ModSet) => openMenu(e, [
+    { label: L("Переименовать", "Rename"), icon: "pen", onClick: () => setNaming({ mode: "rename", id: set.id, value: label(set) }) },
+    ...(sets.sets.length > 1 ? [{ label: L("Удалить", "Delete"), icon: "trash", danger: true, onClick: () => remove(set) }] : []),
+  ]);
+
+  return (
+    <section className="profilebar">
+      {naming ? (
+        <form className="row grow" onSubmit={(e) => { e.preventDefault(); finish(); }}>
+          <input className="input grow" autoFocus value={naming.value} placeholder={L("Название набора", "Set name")} maxLength={40}
+            onChange={(e) => setNaming({ ...naming, value: e.target.value })} onKeyDown={(e) => e.key === "Escape" && setNaming(null)} />
+          <button className="btn">OK</button>
+          <button type="button" className="btn btn--ghost" onClick={() => setNaming(null)}>{L("Отмена", "Cancel")}</button>
+        </form>
+      ) : (
+        <>
+          <div className="profiles grow">
+            {sets.sets.map((s) => (
+              <button key={s.id} className={`pchip ${s.id === sets.active ? "pchip--on" : ""}`} disabled={busy && s.id !== sets.active}
+                onClick={() => switchTo(s.id)} onContextMenu={(e) => menu(e, s)}>
+                {label(s)}
+              </button>
+            ))}
+            <button className="pchip pchip--add" disabled={busy} onClick={() => setNaming({ mode: "new", id: "", value: "" })}><Icon name="plus" size={14} /> {L("Новый набор", "New set")}</button>
+          </div>
+          <div className="row">
+            <button className="icon-btn" title={L("Копия набора", "Copy the set")} aria-label={L("Копия набора", "Copy the set")} disabled={busy}
+              onClick={() => setNaming({ mode: "copy", id: active.id, value: `${label(active)} 2` })}><Icon name="copy" size={17} /></button>
+            <button className="icon-btn" title={L("Переименовать", "Rename")} aria-label={L("Переименовать", "Rename")}
+              onClick={() => setNaming({ mode: "rename", id: active.id, value: label(active) })}><Icon name="pen" size={17} /></button>
+            <button className="icon-btn icon-btn--danger" title={L("Удалить набор", "Delete the set")} aria-label={L("Удалить набор", "Delete the set")}
+              disabled={busy || sets.sets.length <= 1} onClick={() => remove(active)}><Icon name="trash" size={17} /></button>
+          </div>
+        </>
+      )}
+    </section>
   );
 }

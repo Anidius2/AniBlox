@@ -103,7 +103,7 @@ export function Plugins() {
           <h2 className="tile__title"><Icon name="plug" size={17} /> {L("Локальные плагины", "Local plugins")} <span className="muted">· {view.list.length}</span></h2>
         </div>
         {view.list.length === 0 ? (
-          <div className="empty-row"><Icon name="upload" size={18} /> {L("Перетащи сюда .rbxm или .lua", "Drop .rbxm or .lua files here")}</div>
+          <div className="empty-row"><Icon name="upload" size={18} /> {L("Перетащите сюда .rbxm или .lua", "Drop .rbxm or .lua files here")}</div>
         ) : (
           <div className="hist">
             {view.list.map((p) => (
@@ -163,7 +163,7 @@ export function Safety() {
   const setBackup = (patch: Partial<StudioPrefs["backup"]>) => prefs && void studio.setPrefs({ backup: { ...prefs.backup, ...patch } }).then(setPrefs).catch(fail);
   const restore = async (path: string, b: BackupItem) => {
     const when = new Date(b.at * 1000).toLocaleString(ru ? "ru-RU" : "en-GB");
-    if (!(await confirm(L(`Вернуть копию от ${when}? Закрой файл в Studio. Текущая версия сначала сохранится в копии.`, `Restore the copy from ${when}? Close the file in Studio first. The current version is backed up before that.`)))) return;
+    if (!(await confirm(L(`Вернуть копию от ${when}? Файл в Studio нужно закрыть. Текущая версия сначала сохранится в копии.`, `Restore the copy from ${when}? Close the file in Studio first. The current version is backed up before that.`)))) return;
     setBackups(await studio.restore(path, b.file));
     toast(L("Копия возвращена", "Copy restored"), "ok");
     load();
@@ -269,13 +269,13 @@ const KEYS_PAGE = "https://create.roblox.com/dashboard/credentials";
 function KeyGuide() {
   const { L, fail } = useStore();
   const steps: Array<[string, string]> = [
-    [L("Открой страницу API-ключей в Creator Hub", "Open the API Keys page in Creator Hub"), ""],
-    [L("Нажми", "Click") + " «Create API Key»", ""],
+    [L("Откройте страницу API-ключей в Creator Hub", "Open the API Keys page in Creator Hub"), ""],
+    [L("Нажмите", "Click") + " «Create API Key»", ""],
     ["Name", L("любое, например «AniBlox»", "anything, e.g. “AniBlox”")],
-    ["Access Permissions", L("в «Select API System» выбери «Assets», затем в операциях отметь Read и Write. Если просит выбрать игру — выключи «Restrict by Experience»", "in “Select API System” pick “Assets”, then tick Read and Write in its operations. If it asks for a game, turn off “Restrict by Experience”")],
+    ["Access Permissions", L("в «Select API System» выберите «Assets», затем в операциях отметьте Read и Write. Если запрашивается игра — отключите «Restrict by Experience»", "in “Select API System” pick “Assets”, then tick Read and Write in its operations. If it asks for a game, turn off “Restrict by Experience”")],
     ["Security", L("«Restrict IP addresses» не включай. Если поле IP обязательно — впиши 0.0.0.0/0", "leave “Restrict IP addresses” off. If the IP field is required, enter 0.0.0.0/0")],
     ["Expiration", L("по желанию, можно без срока", "optional, can be left empty")],
-    [L("Нажми", "Click") + " «Save & Generate Key»", L("и сразу скопируй появившийся ключ", "and copy the key it shows right away")],
+    [L("Нажмите", "Click") + " «Save & Generate Key»", L("и сразу скопируйте появившийся ключ", "and copy the key it shows right away")],
   ];
   return (
     <div className="kguide">
@@ -289,7 +289,7 @@ function KeyGuide() {
         ))}
         <li style={{ ["--i" as string]: steps.length }}>
           <span className="kguide__num">{steps.length + 1}</span>
-          <span className="strong">{L("Вставь ключ ниже и нажми «Сохранить»", "Paste the key below and click Save")}</span>
+          <span className="strong">{L("Вставьте ключ ниже и нажмите «Сохранить»", "Paste the key below and click Save")}</span>
         </li>
       </ol>
       <span className="muted small">{L("Для загрузки в группу у твоего аккаунта должны быть права на ассеты этой группы.", "To upload to a group, your account needs asset permissions in that group.")}</span>
@@ -316,7 +316,7 @@ export function Tools() {
   useEffect(() => { if (account) void studio.groups().then(setGroups).catch(() => {}); }, [account]);
 
   const upload = useCallback((paths: string[]) => {
-    if (!prefs?.hasKey) { toast(L("Сначала добавь ключ Open Cloud", "Add an Open Cloud key first"), "error"); return; }
+    if (!prefs?.hasKey) { toast(L("Сначала нужен ключ Open Cloud", "An Open Cloud key is needed first"), "error"); return; }
     for (const path of paths) {
       const name = path.split(/[\\/]/).pop() ?? path;
       setBusy((b) => [...b, name]);
@@ -346,7 +346,7 @@ export function Tools() {
       <GuideWindow open={keyGuide && !!prefs && !prefs.hasKey} onClose={() => setKeyGuide(false)} title={L("Ключ для загрузки ассетов", "Asset upload key")} icon="upload">
         <KeyGuide />
         <form className="row" onSubmit={(e) => { e.preventDefault(); void studio.setKey(key).then((p) => { setPrefs(p); setKey(""); setKeyGuide(false); }).catch(fail); }}>
-          <input className="input grow" type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={L("Вставь сюда скопированный ключ", "Paste the copied key here")} spellCheck={false} autoComplete="off" autoFocus />
+          <input className="input grow" type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={L("Скопированный ключ", "The copied key")} spellCheck={false} autoComplete="off" autoFocus />
           <button className="btn" type="submit" disabled={!key.trim()}>{L("Сохранить", "Save")}</button>
         </form>
         <span className="muted small"><Icon name="shield" size={12} /> {L("Ключ хранится зашифрованным на этом компьютере и отправляется только в Roblox.", "The key is stored encrypted on this PC and is only sent to Roblox.")}</span>
@@ -375,7 +375,7 @@ export function Tools() {
             </div>
             <button className={`dropzone ${over ? "dropzone--over" : ""}`} onClick={() => void pick().catch(fail)}>
               <Icon name="upload" size={26} />
-              <span className="strong">{busy.length ? L(`Загружаю: ${busy.join(", ")}`, `Uploading: ${busy.join(", ")}`) : L("Перетащи файлы сюда или нажми", "Drop files here or click")}</span>
+              <span className="strong">{busy.length ? L(`Загружаю: ${busy.join(", ")}`, `Uploading: ${busy.join(", ")}`) : L("Перетащите файлы сюда или нажмите", "Drop files here or click")}</span>
               <span className="muted small">PNG, JPG · MP3, OGG, WAV · FBX, GLB, RBXM · MP4 — {L("до 20 МБ", "up to 20 MB")}</span>
             </button>
             {done.length > 0 && (
@@ -537,7 +537,7 @@ export function StudioActivity() {
           )}
         </div>
         {history.length === 0 ? (
-          <p className="empty">{L("Пока пусто", "Empty for now")}</p>
+          <p className="empty">{L("Пусто", "Empty")}</p>
         ) : (
           <div className="hist">
             {history.slice(0, 50).map((h, i) => (
