@@ -50,14 +50,9 @@ Releases are built by GitHub Actions when a `v*` tag is pushed (`.github/workflo
 
 AniBlox is not affiliated with or endorsed by Roblox Corporation.
 
-## Code signing policy
-
-See the **[Code signing policy](https://aniblox.pages.dev/policy#signing)** on the AniBlox site.
-Team roles: committers, reviewers and approvers — [Anidius](https://github.com/Anidius2).
-
 ## Privacy
 
-What AniBlox connects to, and how to turn each part off: **[Privacy policy](https://aniblox.pages.dev/policy#privacy)**.
+What AniBlox connects to, and how to turn each part off: **[Privacy policy](https://aniblox.pages.dev/policy)**.
 
 ## License
 
