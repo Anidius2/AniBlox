@@ -168,6 +168,10 @@
     invoke("un_data_size").then((n) => { $("optSize").textContent = S.size(size(n)); }).catch(() => { $("optSize").textContent = ""; });
     await (document.fonts ? document.fonts.ready : Promise.resolve());
     await win("show");
-    setTimeout(() => app.classList.add("ready"), 1150);
+    setTimeout(() => {
+      app.classList.add("ready");
+      // the grid holds for a beat, then the logo cube slides out
+      setTimeout(() => app.classList.add("popped"), 220);
+    }, 1150);
   })();
 })();

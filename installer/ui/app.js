@@ -163,7 +163,11 @@
     intro();
     await (document.fonts ? document.fonts.ready : Promise.resolve());
     await win.show();
-    setTimeout(() => app.classList.add("ready"), 1150);
+    setTimeout(() => {
+      app.classList.add("ready");
+      // the grid holds for a beat, then the logo cube slides out
+      setTimeout(() => app.classList.add("popped"), 220);
+    }, 1150);
     // started by AniBlox 0.1.3's updater (/P): no questions, it installs as soon as the cubes land
     if (info.passive) setTimeout(install, 1300);
   })();

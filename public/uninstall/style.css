@@ -44,9 +44,11 @@ button { font: inherit; color: inherit; }
 
 /* after the drop, the top-right cube jumps out — the AniBlox mark */
 .app.ready .cubes i { opacity: 1; animation: none; }
-.app.ready[data-state="intro"] .cubes i:nth-child(2),
-.app.ready[data-state="error"] .cubes i:nth-child(2) { transform: translate(18%, -18%); box-shadow: 0 6px 0 rgba(0,0,0,.45), 0 10px 30px -6px var(--glow); }
-.app.ready .stage:hover .cubes i:nth-child(2) { transform: translate(24%, -24%); }
+/* a moment after the cubes land, the top-right one slides out of the grid (a separate class:
+   the same style change that stops the drop-in animation would not animate the slide) */
+.app.popped[data-state="intro"] .cubes i:nth-child(2),
+.app.popped[data-state="error"] .cubes i:nth-child(2) { transform: translate(18%, -18%) rotate(4deg); box-shadow: 0 6px 0 rgba(0,0,0,.45), 0 10px 30px -6px var(--glow); transition: transform .7s var(--spring), box-shadow .5s; }
+.app.popped .stage:hover .cubes i:nth-child(2) { transform: translate(24%, -24%) rotate(6deg); }
 
 /* removing: the popped cube slides back, the cubes tremble */
 .app[data-state="removing"] .cubes i { animation: tremble .5s ease-in-out infinite; }

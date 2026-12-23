@@ -127,7 +127,7 @@
 
   (async () => {
     try { info = await invoke("up_info"); } catch (_) {}
-    app.classList.add("ready");
+    app.classList.add("ready", "popped");
     install();
     await (document.fonts ? document.fonts.ready : Promise.resolve());
     await win("show");
