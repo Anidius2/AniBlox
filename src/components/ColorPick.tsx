@@ -131,14 +131,17 @@ function Popover({ anchor, value, onChange, onClose }: { anchor: HTMLElement; va
     };
     at(e);
     const mv = (ev: PointerEvent) => at(ev);
+    // pointercancel (a touch taken over by the system, the window losing the mouse) ends the drag too
     const up = () => {
       el.removeEventListener("pointermove", mv);
       el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
       onChange(last.current);
       remember(last.current);
     };
     el.addEventListener("pointermove", mv);
     el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
   };
 
   const typed = (t: string) => {
@@ -149,6 +152,7 @@ function Popover({ anchor, value, onChange, onClose }: { anchor: HTMLElement; va
       setHsv(next);
       last.current = v.toLowerCase();
       onChange(v.toLowerCase());
+      remember(v.toLowerCase());
     }
   };
 
@@ -167,8 +171,8 @@ function Popover({ anchor, value, onChange, onClose }: { anchor: HTMLElement; va
       <div className="cpk__row">
         <span className="cpk__prev" style={{ background: cur }} />
         <input className="input cpk__hex" value={text} spellCheck={false} maxLength={7} aria-label="HEX"
-          onChange={(e) => typed(e.target.value)} onBlur={() => { setText(cur); remember(cur); }}
-          onKeyDown={(e) => { if (e.key === "Enter") { remember(cur); close(); } }} />
+          onChange={(e) => typed(e.target.value)} onBlur={() => setText(cur)}
+          onKeyDown={(e) => { if (e.key === "Enter") close(); }} />
       </div>
       {list.length > 0 && (
         <div className="cpk__recent">

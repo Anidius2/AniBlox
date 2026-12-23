@@ -176,7 +176,7 @@ export function RobloxGraphics() {
 
 /** AniBlox updates (GitHub Releases of the built-in repo). */
 export function Updates() {
-  const { L, settings, update, fail, toast } = useStore();
+  const { L, settings, update, fail, toast, status } = useStore();
   const [found, setFound] = useState<AppUpdate | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   if (!settings) return null;
@@ -199,12 +199,15 @@ export function Updates() {
         <Toggle on={settings.autoUpdate} label="auto update" onChange={(v) => void update({ autoUpdate: v })} />
       </div>
       <div className="setting">
-        <button className="btn btn--ghost" disabled={busy} onClick={() => void check()}><Icon name="refresh" size={16} /> {L("Проверить сейчас", "Check now")}</button>
-        {found && (
-          <button className="btn" onClick={() => void api.openUpdateWindow().catch(fail)} disabled={!found.url}>
-            {L(`Обновить до ${found.version}`, `Update to ${found.version}`)}
-          </button>
-        )}
+        <span className="muted">AniBlox {status?.appVersion}</span>
+        <div className="row">
+          <button className="btn btn--ghost" disabled={busy} onClick={() => void check()}><Icon name="refresh" size={16} /> {L("Проверить сейчас", "Check now")}</button>
+          {found && (
+            <button className="btn" onClick={() => void api.openUpdateWindow().catch(fail)} disabled={!found.url}>
+              {L(`Обновить до ${found.version}`, `Update to ${found.version}`)}
+            </button>
+          )}
+        </div>
       </div>
     </section>
   );
@@ -330,9 +333,10 @@ export function NetCheck() {
         tip: L("Добавь RobloxPlayerBeta.exe в исключения VPN (раздельное туннелирование) — пинг станет ниже.", "Add RobloxPlayerBeta.exe to the VPN's exclusions (split tunneling) to lower the ping."),
       });
     } else if (r.vpns.length) {
-      found.push({ level: "ok", title: L("VPN включён, но Roblox идёт напрямую", "A VPN is on, but Roblox goes direct") });
+      found.push({ level: "ok", title: L(`VPN включён (${r.vpns.join(", ")}), но Roblox идёт напрямую`, `A VPN is on (${r.vpns.join(", ")}), but Roblox goes direct`) });
     }
-    if (r.vpns.length > 1) {
+    // several VPNs only matter when one of them carries Roblox: LAN ones (Radmin, Tailscale) don't
+    if (r.robloxVia && r.vpns.length > 1) {
       found.push({
         level: "warn",
         title: L(`Включено несколько VPN: ${r.vpns.join(", ")}`, `Several VPNs are on: ${r.vpns.join(", ")}`),
