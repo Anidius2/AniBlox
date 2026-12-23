@@ -140,7 +140,7 @@ fn run(app: &AppHandle, action: &str) {
         "copy" => {
             let s = app.state::<crate::activity::ActivityHub>().session();
             let text = if s.place_id == 0 || s.status == "idle" {
-                tr("Ты сейчас не в игре", "You're not in a game")
+                tr("Сейчас не в игре", "Not in a game")
             } else if s.private_server || s.job_id.is_empty() {
                 tr("Это приватный сервер — по ссылке на него не зайти", "It's a private server — it can't be joined by link")
             } else {

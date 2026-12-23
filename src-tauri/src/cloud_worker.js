@@ -21,30 +21,42 @@ const ROBLOX_HOSTS = ["roblox.com"];
 const STYLE = { color: 0x5865f2, logo: "" };
 const footer = () => (STYLE.logo ? { text: "AniBlox", icon_url: STYLE.logo } : { text: "AniBlox" });
 
-// The schedule can't run more often than once a minute, so each run checks twice: now and
-// 30 seconds later. The second check reuses what the first one read (no extra storage reads);
-// waiting doesn't count towards the CPU limit.
+// The schedule can't run more often than once a minute, so each run checks four times: at 0,
+// 15, 30 and 45 seconds — the same rhythm as AniBlox on the PC, so a pop-up and a Discord card
+// come at the same moment. Later passes reuse what the first one read; waiting doesn't count
+// towards the CPU limit. The state is written once, at the end (the free plan allows 1000 KV
+// writes a day), and a pass is skipped if the run is near the free plan's 50 requests.
+const EVERY = 15000;
+const PASSES = 4;
+const BUDGET = 40;
+let requests = 0;
+
 async function twice(env) {
   const started = Date.now();
+  requests = 0;
   const mem = {
     cfg: (await env.KV.get("config", "json")) || {},
     state: (await env.KV.get("state", "json")) || {},
     cookie: undefined,
   };
-  mem.pass = 1;
-  await run(env, mem);
-  mem.pass = 2;
-  const wait = 30000 - (Date.now() - started);
-  if (wait > 1000) {
-    await new Promise((r) => setTimeout(r, wait));
+  const before = JSON.stringify(mem.state);
+  for (let pass = 1; pass <= PASSES; pass++) {
+    if (pass > 1) {
+      const wait = started + (pass - 1) * EVERY - Date.now();
+      if (wait < 1000) break;
+      await new Promise((r) => setTimeout(r, wait));
+      if (requests > BUDGET) break;
+    }
+    mem.pass = pass;
     await run(env, mem);
   }
+  const after = JSON.stringify(mem.state);
+  if (after !== before) await env.KV.put("state", after);
 }
 
 async function run(env, mem) {
   const cfg = mem.cfg;
   const state = mem.state;
-  const before = JSON.stringify(state);
   const ru = cfg.lang !== "en";
   const T = (a, b) => (ru ? a : b);
   const ev = cfg.ev || {};
@@ -82,8 +94,8 @@ async function run(env, mem) {
         out.push({
           title: T("Облаку AniBlox нужен новый вход", "AniBlox cloud needs a new sign-in"),
           description: T(
-            "Roblox обновил вход, и облако больше не видит друзей. Открой AniBlox на ПК — он всё обновит сам.",
-            "Roblox renewed the sign-in and the cloud can't see friends now. Open AniBlox on your PC — it updates this by itself.",
+            "Roblox обновил вход, облако не видит друзей. Откройте AniBlox на ПК — вход обновится автоматически.",
+            "Roblox renewed the sign-in; the cloud can't see friends. Open AniBlox on the PC — the sign-in updates automatically.",
           ),
           color: STYLE.color,
           footer: footer(),
@@ -112,9 +124,6 @@ async function run(env, mem) {
   }
 
   if (out.length) await post(env.WEBHOOK, out);
-  const after = JSON.stringify(state);
-  // the free plan allows 1000 KV writes a day: write only when something changed
-  if (after !== before) await env.KV.put("state", after);
 }
 
 // ---------- Roblox ----------
@@ -129,6 +138,7 @@ async function roblox(url, cookie, body) {
   if (body !== undefined) headers["Content-Type"] = "application/json";
   for (let i = 0; i < 2; i++) {
     if (csrf && body !== undefined) headers["x-csrf-token"] = csrf;
+    requests++;
     const r = await fetch(url, { method: body === undefined ? "GET" : "POST", headers, body: body === undefined ? undefined : JSON.stringify(body) });
     if (r.status === 403 && r.headers.get("x-csrf-token")) {
       csrf = r.headers.get("x-csrf-token");
@@ -348,7 +358,7 @@ async function wishlist(list, state, out, T) {
       if (w.target != null && b != null && b <= w.target) {
         if (!told) {
           told = true;
-          card = { title: T(`По твоей цене: ${w.name}`, `At your price: ${w.name}`), description: T(`Сейчас **${money(b)}**`, `Now **${money(b)}**`) };
+          card = { title: T(`По заданной цене: ${w.name}`, `At the set price: ${w.name}`), description: T(`Сейчас **${money(b)}**`, `Now **${money(b)}**`) };
         }
       } else {
         told = false;
@@ -381,7 +391,7 @@ async function post(webhook, items) {
   if (!webhook) return;
   const who = () => ({ username: "AniBlox", avatar_url: STYLE.logo || undefined });
   const send = (body, components) =>
-    fetch(webhook + (components ? (webhook.includes("?") ? "&" : "?") + "with_components=true" : ""), {
+    (requests++, fetch)(webhook + (components ? (webhook.includes("?") ? "&" : "?") + "with_components=true" : ""), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...who(), ...body }),

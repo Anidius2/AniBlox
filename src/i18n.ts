@@ -96,7 +96,7 @@ const ru = {
   "set.channel": "Канал обновлений",
   "set.channelHint": "Без необходимости оставьте production.",
   "set.links": "Запускать Roblox через AniBlox (сайт и ярлыки)",
-  "set.linksHint": "Кнопка «Играть» на roblox.com запустит Roblox через AniBlox — с твоими флагами и темой.",
+  "set.linksHint": "Кнопка «Играть» на roblox.com запускает Roblox через AniBlox — с флагами и темой.",
   "set.reinstall": "Переустановить Roblox",
   "set.reinstallConfirm": "Скачать Roblox заново? Это займёт пару минут.",
   "set.reinstalled": "Roblox переустановлен: {v}",

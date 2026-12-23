@@ -59,7 +59,7 @@ function usePerson() {
     });
   };
   const unfriend = async (id: number, name: string, after: () => void) => {
-    if (!(await confirm(L(`Удалить ${name} из друзей? Это действие в твоём аккаунте Roblox.`, `Remove ${name} from friends? This changes your Roblox account.`)))) return;
+    if (!(await confirm(L(`Удалить ${name} из друзей? Действие выполняется в аккаунте Roblox.`, `Remove ${name} from friends? This changes your Roblox account.`)))) return;
     try {
       await api.unfriend(id);
       const list = settings?.joinFriends ?? [];

@@ -379,7 +379,7 @@ function ServerRow({ s, i, p, onVisible, onJoin }: {
       </div>
       <span className="srv__stat" title="FPS"><Icon name="gauge" size={14} /> {Math.round(s.fps)}</span>
       <span className={`srv__stat ${known && p.ping > 0 ? pingClass(p.ping) : ""}`}
-        title={known && p.ping > 0 ? (p.measured ? L("Твой пинг до сервера", "Your ping to the server") : L("Примерно, по расстоянию до сервера", "Estimated from the distance")) : account ? "" : L("Твой пинг — после входа", "Your ping — after sign-in")}>
+        title={known && p.ping > 0 ? (p.measured ? L("Пинг до сервера", "Ping to the server") : L("Примерно, по расстоянию до сервера", "Estimated from the distance")) : account ? "" : L("Пинг — после входа", "Ping — after sign-in")}>
         <Icon name="wifi" size={14} /> {known && p.ping > 0 ? `${p.measured ? "" : "~"}${p.ping}` : p === "…" ? <span className="dots" /> : "—"}
       </span>
       <span className="srv__where">
@@ -564,7 +564,7 @@ function GameView({ placeId, friends, onBack }: { placeId: number; friends: Frie
 
   const togglePing = () => {
     if (!account) {
-      toast(L("Твой пинг до серверов виден после входа в аккаунт Roblox", "Your ping to servers needs a Roblox sign-in"), "info");
+      toast(L("Пинг до серверов виден после входа в аккаунт Roblox", "Ping to servers needs a Roblox sign-in"), "info");
       return;
     }
     if (!byPing) locate(servers.filter((x) => !hideFull || x.playing < x.maxPlayers));

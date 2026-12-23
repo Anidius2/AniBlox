@@ -1,5 +1,5 @@
 //! AniBlox's own pop-ups: "a friend started playing". A background check asks Roblox every
-//! 30 seconds which friends are in a game (the same thing the friends list on roblox.com shows,
+//! 15 seconds which friends are in a game (the same thing the friends list on roblox.com shows,
 //! so only friends whose privacy settings allow it), and a small window in AniBlox's style slides
 //! in at the bottom right corner of the screen.
 
@@ -12,7 +12,17 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
-const EVERY: Duration = Duration::from_secs(30);
+/// how often friends are checked — the same rhythm as the cloud (0, 15, 30, 45 s of every minute),
+/// so the pop-up here and the Discord card come at the same moment
+const EVERY_MS: u64 = 15_000;
+
+/// Sleeps until the next 15-second mark of the clock (plus a moment: the cloud's run starts a
+/// little after the minute too).
+fn sleep_to_next_mark() {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let wait = EVERY_MS - now % EVERY_MS + 1_500;
+    std::thread::sleep(Duration::from_millis(wait));
+}
 const WIDTH: f64 = 372.0;
 const HEIGHT: f64 = 124.0;
 const MARGIN: f64 = 14.0;
@@ -218,7 +228,7 @@ pub fn start(app: &AppHandle) {
                     }
                 }
             }
-            std::thread::sleep(EVERY);
+            sleep_to_next_mark();
         }
     });
 }

@@ -211,7 +211,7 @@ function Cloud({ v, setV, busy, run, signedIn, confirm }: {
     <>
     {connected || <section className="tile hk hk--cloud">
       <h2 className="tile__title"><Icon name="globe" size={17} /> {L("Облако — когда ПК выключен", "Cloud — while the PC is off")}</h2>
-      <p className="muted small">{L("Бесплатный скрипт в твоём собственном Cloudflare раз в минуту проверяет Roblox и пишет в Discord. Твои данные есть только в твоём аккаунте.", "A free script in your own Cloudflare checks Roblox once a minute and posts to Discord. Your data lives only in your account.")}</p>
+      <p className="muted small">{L("Бесплатный скрипт в собственном аккаунте Cloudflare каждые 15 секунд проверяет Roblox и отправляет уведомления в Discord. Данные хранятся только в этом аккаунте.", "A free script in your own Cloudflare account checks Roblox every 15 seconds and posts to Discord. The data is stored only in that account.")}</p>
       <button className="btn hk__start" onClick={() => setOpen(true)}><Icon name="plus" size={15} /> {L("Подключить облако", "Connect the cloud")}</button>
     </section>}
       <GuideWindow open={open && !v.cloud} onClose={() => busy !== "cloud" && setOpen(false)} title={L("Облако — когда ПК выключен", "Cloud — while the PC is off")} icon="globe">
