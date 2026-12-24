@@ -16,6 +16,8 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = ["tray-icon", "image-png", "protocol-asset"] }
 tauri-plugin-dialog = "2"
+# colour themes from the current Roblox files (Froststrap mod generator, MPL-2.0)
+modgenerator = { git = "https://github.com/Froststrap/mod-generator", rev = "456e38a2f626bc4ba825e2f5bcab9cdff3d7cfe4", default-features = false }
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-window-state = "2"

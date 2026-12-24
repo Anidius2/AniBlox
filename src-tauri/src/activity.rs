@@ -418,6 +418,8 @@ pub fn start(app: &AppHandle, since: u64) {
         finish_session(&app);
         crate::tune::roblox_stopped();
         app.state::<ActivityHub>().running.store(false, Ordering::SeqCst);
+        // mod picks changed while Roblox was open: put them in place now
+        crate::mods::refresh(&app.state::<crate::settings::SettingsStore>().get());
     });
 }
 

@@ -492,5 +492,5 @@ export function phaseText(t: Store["t"], l: LaunchState): string {
 }
 
 export function isBusy(l: LaunchState): boolean {
-  return ["check", "download", "extract", "flags", "mods", "avatar", "start"].includes(l.phase);
+  return ["check", "download", "extract", "flags", "theme", "mods", "avatar", "start"].includes(l.phase);
 }

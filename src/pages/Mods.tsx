@@ -5,6 +5,7 @@ import { Icon } from "../components/Icon";
 import { useStore } from "../store";
 import { GuideWindow } from "../components/GuideWindow";
 import { ModCatalog } from "../components/ModCatalog";
+import { ThemeMod } from "../components/ThemeMod";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 
 type Kind = "death" | "cursor" | "font" | "shiftlock" | "emoji" | `snd-${string}`;
@@ -156,6 +157,8 @@ export function Mods() {
       <ModSetsBar reload={load} />
 
       <div className="mgrid">
+        <ThemeMod m={m} set={set} />
+
         <section className="mod" data-filedrop="cursor">
           <div className="mod__icon"><Icon name="cursor" size={22} /></div>
           <h2 className="mod__title">{L("Курсор", "Cursor")}</h2>

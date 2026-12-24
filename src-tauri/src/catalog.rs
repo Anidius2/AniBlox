@@ -24,8 +24,21 @@ pub struct CatalogMod {
     pub download: String,
     pub thumbnail: String,
     pub source: String,
+    pub name_ru: String,
+    pub description_ru: String,
+    /// separate files instead of a zip: each one put at its path
+    pub files: Vec<CatalogFile>,
+    /// mods of one group replace the same files: one of them is on at a time
+    pub group: String,
     /// filled in by AniBlox: unpacked on this PC
     pub installed: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct CatalogFile {
+    pub url: String,
+    pub path: String,
 }
 
 #[derive(Deserialize)]
@@ -65,7 +78,7 @@ pub async fn mods_catalog() -> Res<Vec<CatalogMod>> {
     Ok(list
         .mods
         .into_iter()
-        .filter(|m| !m.id.is_empty() && allowed(&m.download))
+        .filter(|m| !m.id.is_empty() && (allowed(&m.download) || (!m.files.is_empty() && m.files.iter().all(|f| allowed(&f.url)))))
         .map(|mut m| {
             m.installed = folder(&m.id).is_dir();
             m
@@ -80,24 +93,57 @@ fn allowed(url: &str) -> bool {
     HOSTS.contains(&host)
 }
 
-/// Downloads and unpacks a catalog mod, then turns it on.
+/// Downloads and unpacks a catalog mod, then turns it on (and turns off the others of its group).
 #[tauri::command]
-pub async fn mods_catalog_install(store: tauri::State<'_, SettingsStore>, id: String, url: String) -> Res<ModSettings> {
-    if id.trim().is_empty() || !allowed(&url) {
+pub async fn mods_catalog_install(store: tauri::State<'_, SettingsStore>, id: String, url: String, files: Option<Vec<CatalogFile>>, group: Option<String>) -> Res<ModSettings> {
+    let files = files.unwrap_or_default();
+    if id.trim().is_empty() || (files.is_empty() && !allowed(&url)) || files.iter().any(|f| !allowed(&f.url)) {
         return Err("Недопустимый адрес мода".into());
     }
-    let r = crate::deploy::http().get(&url).send().await.ctx("Не удалось скачать мод")?.error_for_status().ctx("Не удалось скачать мод")?;
-    if r.content_length().unwrap_or(0) > MAX_ZIP {
-        return Err("Мод слишком большой".into());
+    if files.is_empty() {
+        let bytes = fetch(&url).await?;
+        let id2 = id.clone();
+        tokio::task::spawn_blocking(move || unpack(&id2, &bytes)).await.map_err(|e| e.to_string())??;
+    } else {
+        let mut got = Vec::new();
+        for f in &files {
+            let rel = crate::mods::clean_rel(&f.path).ok_or_else(|| "Недопустимый путь в моде".to_string())?;
+            got.push((rel, fetch(&f.url).await?));
+        }
+        let dir = folder(&id);
+        let tmp = dir.with_extension("part");
+        let _ = std::fs::remove_dir_all(&tmp);
+        for (rel, bytes) in got {
+            let to = tmp.join(&rel);
+            if let Some(parent) = to.parent() {
+                std::fs::create_dir_all(parent).ctx("Папка каталога модов")?;
+            }
+            std::fs::write(&to, bytes).ctx("Папка каталога модов")?;
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::rename(&tmp, &dir).ctx("Папка каталога модов")?;
     }
-    let bytes = r.bytes().await.ctx("Не удалось скачать мод")?;
-    let id2 = id.clone();
-    tokio::task::spawn_blocking(move || unpack(&id2, &bytes)).await.map_err(|e| e.to_string())??;
     let mut m = store.get().mods;
+    let group = group.unwrap_or_default();
+    if !group.is_empty() {
+        let list = mods_catalog().await.unwrap_or_default();
+        m.catalog.retain(|x| x == &id || !list.iter().any(|c| &c.id == x && c.group == group));
+    }
     if !m.catalog.contains(&id) {
         m.catalog.push(id);
     }
-    Ok(store.patch(serde_json::json!({ "mods": m }))?.mods)
+    let next = store.patch(serde_json::json!({ "mods": m }))?;
+    let s2 = next.clone();
+    std::thread::spawn(move || crate::mods::refresh(&s2));
+    Ok(next.mods)
+}
+
+async fn fetch(url: &str) -> Res<Vec<u8>> {
+    let r = crate::deploy::http().get(url).send().await.ctx("Не удалось скачать мод")?.error_for_status().ctx("Не удалось скачать мод")?;
+    if r.content_length().unwrap_or(0) > MAX_ZIP {
+        return Err("Мод слишком большой".into());
+    }
+    Ok(r.bytes().await.ctx("Не удалось скачать мод")?.to_vec())
 }
 
 fn unpack(id: &str, bytes: &[u8]) -> Res<()> {
@@ -140,9 +186,11 @@ fn unpack(id: &str, bytes: &[u8]) -> Res<()> {
 pub fn mods_catalog_remove(store: tauri::State<'_, SettingsStore>, id: String) -> Res<ModSettings> {
     let mut m = store.get().mods;
     m.catalog.retain(|x| x != &id);
-    let out = store.patch(serde_json::json!({ "mods": m }))?.mods;
+    let next = store.patch(serde_json::json!({ "mods": m }))?;
+    // put the originals back first, then drop the files
+    crate::mods::refresh(&next);
     let _ = std::fs::remove_dir_all(folder(&id));
-    Ok(out)
+    Ok(next.mods)
 }
 
 /// A mod the AniBlox site asked to show (aniblox://mod/<id>), until the launcher window takes it.

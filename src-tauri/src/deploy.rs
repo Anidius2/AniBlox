@@ -479,3 +479,40 @@ mod tests {
         assert!(!tmp.join("evil.txt").exists());
     }
 }
+
+/// Original zip packages of the installed Roblox version (from the download cache, or downloaded
+/// again): the theme generator reads the untouched files from them, not the modded version folder.
+pub async fn installed_packages(names: &[&str]) -> Res<Vec<PathBuf>> {
+    let guid = installed().version_guid;
+    if guid.is_empty() {
+        return Err("Roblox ещё не установлен".into());
+    }
+    let client = http();
+    let mirrors = rank_mirrors(&client).await?;
+    let bases: Vec<String> = mirrors.iter().map(|m| format!("{m}/channel/common/{guid}")).collect();
+    let mut manifest = Err(String::new());
+    for base in &bases {
+        manifest = async {
+            client.get(format!("{base}-rbxPkgManifest.txt")).timeout(Duration::from_secs(20)).send().await.ctx("Список пакетов")?
+                .error_for_status().ctx("Список пакетов")?.text().await.ctx("Список пакетов")
+        }
+        .await;
+        if manifest.is_ok() {
+            break;
+        }
+    }
+    let all = parse_manifest(&manifest?)?;
+    let cache = data_dir().join("Downloads");
+    std::fs::create_dir_all(&cache).ctx("Папка загрузок")?;
+    let done = AtomicU64::new(0);
+    let mut out = Vec::new();
+    for name in names {
+        let pkg = all.iter().find(|p| p.name == *name).ok_or_else(|| format!("В Roblox нет пакета {name}"))?;
+        let dest = cache.join(&pkg.md5);
+        if md5_of(&dest).as_deref() != Some(pkg.md5.as_str()) {
+            download(&client, &bases, pkg, &dest, &done).await?;
+        }
+        out.push(dest);
+    }
+    Ok(out)
+}

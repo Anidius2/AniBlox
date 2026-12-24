@@ -93,8 +93,12 @@ pub fn clean_rel(rel: &str) -> Option<String> {
     if BLOCKED_EXT.contains(&ext.as_str()) {
         return None;
     }
-    // scripts that drive the in-game interface are off limits as well
-    if parts.iter().any(|p| p.eq_ignore_ascii_case("LuaPackages") || p.eq_ignore_ascii_case("scripts")) {
+    // scripts that drive the in-game interface are off limits as well; inside LuaPackages only
+    // pictures and fonts (the icon sprite sheets and the BuilderIcons font) and their glyph maps
+    if parts.iter().any(|p| p.eq_ignore_ascii_case("scripts")) {
+        return None;
+    }
+    if parts.iter().any(|p| p.eq_ignore_ascii_case("LuaPackages")) && !["png", "jpg", "jpeg", "ttf", "otf", "json"].contains(&ext.as_str()) {
         return None;
     }
     Some(parts.join("/"))
@@ -151,6 +155,10 @@ fn overlay(dir: &Path, guid: &str, m: &ModSettings) -> Res<BTreeMap<String, Vec<
     // catalog mods first: the player's own files and the picks below go over them
     for (rel, path) in crate::catalog::files(m) {
         out.insert(rel, std::fs::read(&path).ctx("Мод из каталога")?);
+    }
+    // the colour theme over them: it is made from this very Roblox version
+    for (rel, path) in crate::theme::files(m) {
+        out.insert(rel, std::fs::read(&path).ctx("Цветная тема")?);
     }
     let (files, _) = user_mods();
     for (rel, path) in files {
@@ -251,7 +259,45 @@ fn overlay(dir: &Path, guid: &str, m: &ModSettings) -> Res<BTreeMap<String, Vec<
 }
 
 /// Lays the mods over the version folder and undoes the ones that were removed.
+/// Brings the installed Roblox's files in line with the mod picks now, while no Roblox is open
+/// (files of a running Roblox may be in use; then the next launch does it).
+pub fn refresh(settings: &crate::settings::Settings) {
+    if crate::procs::roblox_running() {
+        return;
+    }
+    let Some(dir) = crate::deploy::installed_dir(settings) else { return };
+    let guid = crate::deploy::installed().version_guid;
+    let _guard = APPLY.lock().unwrap_or_else(|e| e.into_inner());
+    if let Err(e) = apply_inner(&dir, &guid, &settings.mods) {
+        crate::util::log(format!("mods: {e}"));
+    }
+}
+
+/// The picks differ from what lies in the Roblox folder.
+pub fn pending(dir: &Path, m: &ModSettings) -> bool {
+    let state: ModState = read_json(&state_path()).unwrap_or_default();
+    let guid = crate::deploy::installed().version_guid;
+    match overlay(dir, &guid, m) {
+        Ok(want) => {
+            let mut a: Vec<&String> = want.keys().collect();
+            let mut b: Vec<&String> = state.files.iter().collect();
+            a.sort();
+            b.sort();
+            a != b || want.iter().any(|(rel, bytes)| std::fs::read(dir.join(rel)).ok().as_deref() != Some(bytes.as_slice()))
+        }
+        Err(_) => false,
+    }
+}
+
+/// One apply at a time (the launch, a change of picks and Roblox closing may meet).
+static APPLY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub fn apply(dir: &Path, guid: &str, m: &ModSettings) -> Res<usize> {
+    let _guard = APPLY.lock().unwrap_or_else(|e| e.into_inner());
+    apply_inner(dir, guid, m)
+}
+
+fn apply_inner(dir: &Path, guid: &str, m: &ModSettings) -> Res<usize> {
     let mut state: ModState = read_json(&state_path()).unwrap_or_default();
     if state.guid != guid {
         // a fresh version folder: old backups belong to a version that no longer exists

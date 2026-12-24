@@ -43,7 +43,7 @@ export function ModCatalog({ m, set }: { m: ModSettings; set: (patch: Partial<Mo
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
     const all = list ?? [];
-    const hit = q ? all.filter((x) => `${x.name} ${x.author} ${x.description}`.toLowerCase().includes(q)) : all;
+    const hit = q ? all.filter((x) => `${x.name} ${x.nameRu} ${x.author} ${x.description} ${x.descriptionRu}`.toLowerCase().includes(q)) : all;
     // installed ones first, then the catalog's own order
     return [...hit].sort((a, b) => Number(b.installed) - Number(a.installed));
   }, [list, query]);
@@ -54,7 +54,7 @@ export function ModCatalog({ m, set }: { m: ModSettings; set: (patch: Partial<Mo
     if (busy) return;
     setBusy(x.id);
     try {
-      await api.modsCatalogInstall(x.id, x.download);
+      await api.modsCatalogInstall(x);
       await update({}, { silent: true });
       mark(x.id, true);
       toast(L("Применится при следующем запуске Roblox", "Applies on the next Roblox launch"), "ok");
@@ -77,7 +77,10 @@ export function ModCatalog({ m, set }: { m: ModSettings; set: (patch: Partial<Mo
 
   const toggle = (x: CatalogMod) => {
     const on = m.catalog.includes(x.id);
-    set({ catalog: on ? m.catalog.filter((id) => id !== x.id) : [...m.catalog, x.id] });
+    if (on) return set({ catalog: m.catalog.filter((id) => id !== x.id) });
+    // one of a group at a time (one sky, one death sound)
+    const rivals = x.group ? (list ?? []).filter((o) => o.group === x.group && o.id !== x.id).map((o) => o.id) : [];
+    set({ catalog: [...m.catalog.filter((id) => !rivals.includes(id)), x.id] });
   };
 
   const menu = (e: React.MouseEvent, x: CatalogMod) => {
@@ -117,16 +120,18 @@ export function ModCatalog({ m, set }: { m: ModSettings; set: (patch: Partial<Mo
           {(all || query ? shown : shown.slice(0, 8)).map((x, i) => {
             const on = x.installed && m.catalog.includes(x.id);
             const wide = open === x.id;
+            const name = L(x.nameRu || x.name, x.name);
+            const desc = L(x.descriptionRu || x.description, x.description);
             return (
               <article key={x.id} data-mod={x.id} className={`catc ${on ? "catc--on" : ""} ${glow === x.id ? "catc--glow" : ""}`} style={{ animationDelay: `${Math.min(i, 12) * 35}ms` }} onContextMenu={(e) => menu(e, x)}>
-                <button className="catc__img" onClick={() => setOpen(wide ? null : x.id)} aria-label={x.name}>
+                <button className="catc__img" onClick={() => setOpen(wide ? null : x.id)} aria-label={name}>
                   {x.thumbnail ? <img src={x.thumbnail} alt="" loading="lazy" onError={(e) => (e.currentTarget.style.visibility = "hidden")} /> : <Icon name="mods" size={28} />}
                   {on && <span className="catc__on"><Icon name="check" size={13} /></span>}
                 </button>
                 <div className="catc__body">
-                  <b className="catc__name" title={x.name}>{x.name}</b>
-                  <span className="muted small catc__by">{x.author ? `${x.author} · ` : ""}{x.source}</span>
-                  {x.description && <p className={`small catc__desc ${wide ? "catc__desc--open" : ""}`} onClick={() => setOpen(wide ? null : x.id)}>{x.description}</p>}
+                  <b className="catc__name" title={name}>{name}</b>
+                  <span className="muted small catc__by" title={L(`Источник: ${x.source}`, `Source: ${x.source}`)}>{x.author || x.source}</span>
+                  {desc && <p className={`small catc__desc ${wide ? "catc__desc--open" : ""}`} onClick={() => setOpen(wide ? null : x.id)}>{desc}</p>}
                 </div>
                 <div className="catc__act">
                   {x.installed ? (

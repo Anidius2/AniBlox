@@ -157,11 +157,28 @@ async fn run(app: &AppHandle, link: Option<String>) -> Res<()> {
     report("flags", None);
     fflags::apply(&dir, universe)?;
 
-    // files of a running Roblox may be in use: mods are applied when no Roblox is open
+    // files of a running Roblox may be in use: mods are applied when no Roblox is open.
+    // A Roblox with no game window (left in the tray) is closed first: the new game would
+    // start inside it, with the files it loaded before.
+    if procs::roblox_running() && !procs::roblox_playing() {
+        let _ = tokio::task::spawn_blocking(crate::tray::close_roblox_now).await;
+    }
     if !procs::roblox_running() {
+        // the colour theme follows Roblox updates: made again for a new version
+        if settings.mods.theme.on {
+            report("theme", None);
+            let a = app.clone();
+            let progress = std::sync::Arc::new(move |f: f64| a.state::<LaunchHub>().update(&a, |s| s.progress = Some(f)));
+            if let Err(e) = crate::theme::ensure(&settings, progress).await {
+                crate::util::log(format!("theme: {e}"));
+                crate::notify::info(app, e);
+            }
+        }
         report("mods", None);
         let guid = deploy::installed().version_guid;
         crate::mods::apply(&dir, &guid, &settings.mods)?;
+    } else if crate::mods::pending(&dir, &settings.mods) {
+        crate::notify::info(app, if settings.is_ru() { "Изменения модов применятся после закрытия Roblox".to_string() } else { "Mod changes apply once Roblox is closed".to_string() });
     }
 
     if settings.multi_instance && !crate::multi::is_held() && !procs::roblox_running() {

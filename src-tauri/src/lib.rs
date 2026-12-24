@@ -16,6 +16,7 @@ mod importer;
 mod gameupdates;
 mod tune;
 mod catalog;
+mod theme;
 mod multi;
 mod notify;
 mod procs;
@@ -171,6 +172,8 @@ pub fn run() {
             catalog::mods_catalog_install,
             catalog::mods_catalog_remove,
             catalog::mods_catalog_pending,
+            theme::theme_status,
+            theme::theme_apply,
             tray::tray_menu_ready,
             tray::tray_menu_place,
             tray::tray_menu_hide,

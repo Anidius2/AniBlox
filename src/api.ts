@@ -103,6 +103,23 @@ export interface ModSettings {
   emoji: string;
   /** catalog mods that are on, in the order they lie over each other */
   catalog: string[];
+  theme: ThemeSettings;
+}
+
+/** Colour theme made from the installed Roblox's own icons. */
+export interface ThemeSettings {
+  on: boolean;
+  /** 1–4 colours "RRGGBB" */
+  colors: string[];
+  angle: number;
+  cursors: boolean;
+  shiftlock: boolean;
+  emoteWheel: boolean;
+}
+
+export interface ThemeStatus {
+  ready: boolean;
+  version: string;
 }
 
 /** A mod from the catalog on aniblox.pages.dev. */
@@ -114,6 +131,12 @@ export interface CatalogMod {
   download: string;
   thumbnail: string;
   source: string;
+  nameRu: string;
+  descriptionRu: string;
+  /** separate files instead of a zip */
+  files: { url: string; path: string }[];
+  /** mods of one group replace the same files: one is on at a time */
+  group: string;
   installed: boolean;
 }
 
@@ -296,7 +319,7 @@ export interface GameInfo {
   icon: string;
 }
 
-export type Phase = "idle" | "check" | "download" | "extract" | "flags" | "mods" | "start" | "done" | "error";
+export type Phase = "idle" | "check" | "download" | "extract" | "flags" | "theme" | "mods" | "start" | "done" | "error";
 
 export interface LaunchState {
   phase: Phase | "";
@@ -456,9 +479,11 @@ export const api = {
   openLauncher: () => invoke<void>("open_launcher"),
   modsInfo: () => invoke<ModsInfo>("mods_info"),
   modsCatalog: () => invoke<CatalogMod[]>("mods_catalog"),
-  modsCatalogInstall: (id: string, url: string) => invoke<ModSettings>("mods_catalog_install", { id, url }),
+  modsCatalogInstall: (m: CatalogMod) => invoke<ModSettings>("mods_catalog_install", { id: m.id, url: m.download, files: m.files, group: m.group }),
   modsCatalogRemove: (id: string) => invoke<ModSettings>("mods_catalog_remove", { id }),
   modsCatalogPending: () => invoke<string | null>("mods_catalog_pending"),
+  themeStatus: () => invoke<ThemeStatus>("theme_status"),
+  themeApply: () => invoke<ThemeStatus>("theme_apply"),
   modSets: () => invoke<ModSets>("modsets_get"),
   modSetSwitch: (id: string) => invoke<ModSetsView>("modsets_switch", { id }),
   modSetCreate: (name: string, copy: boolean) => invoke<ModSetsView>("modsets_create", { name, copy }),

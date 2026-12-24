@@ -137,11 +137,32 @@ pub struct ModSettings {
     pub emoji: String,
     /// catalog mods that are on (ids, see catalog.rs), in the order they lie over each other
     pub catalog: Vec<String>,
+    /// colour theme made from the installed Roblox's own icons (theme.rs)
+    pub theme: ThemeSettings,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ThemeSettings {
+    pub on: bool,
+    /// 1–4 colours "RRGGBB", spread evenly into a gradient
+    pub colors: Vec<String>,
+    /// gradient angle, degrees
+    pub angle: f32,
+    pub cursors: bool,
+    pub shiftlock: bool,
+    pub emote_wheel: bool,
+}
+
+impl Default for ThemeSettings {
+    fn default() -> Self {
+        Self { on: false, colors: vec!["990000".into(), "FF006E".into()], angle: 45.0, cursors: false, shiftlock: false, emote_wheel: true }
+    }
 }
 
 impl Default for ModSettings {
     fn default() -> Self {
-        Self { death_sound: "default".into(), cursor: "default".into(), font: "default".into(), shift_lock: "default".into(), emoji: "default".into(), catalog: Vec::new() }
+        Self { death_sound: "default".into(), cursor: "default".into(), font: "default".into(), shift_lock: "default".into(), emoji: "default".into(), catalog: Vec::new(), theme: ThemeSettings::default() }
     }
 }
 
@@ -301,7 +322,12 @@ pub fn set_settings(app: tauri::AppHandle, store: tauri::State<'_, SettingsStore
         crate::system::set_autostart(on)?;
     }
     let mode_changed = patch.get("mode").is_some();
+    let mods_changed = patch.get("mods").is_some();
     let next = store.patch(patch)?;
+    if mods_changed {
+        let s = next.clone();
+        std::thread::spawn(move || crate::mods::refresh(&s));
+    }
     if mode_changed {
         crate::tray::refresh(&app);
     }
