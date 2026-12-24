@@ -42,6 +42,8 @@ pub struct Settings {
     pub animations: bool,
     /// frosted glass on menus and windows
     pub glass: bool,
+    /// AniBlox Mini: only Home, Games and Mods; the rest of the interface is put away
+    pub mini: bool,
     /// interface sounds
     pub sounds: bool,
     pub mods: ModSettings,
@@ -50,6 +52,8 @@ pub struct Settings {
     pub favorites: Vec<FavGame>,
     /// the public profile page on the AniBlox site
     pub profile: ProfileSettings,
+    /// small numbers over the game: FPS, ping, the server's state
+    pub overlay: OverlaySettings,
     /// clean caches once a week on start
     pub auto_clean: bool,
     /// unix seconds of the last automatic clean
@@ -100,6 +104,27 @@ pub struct ProfileSettings {
     pub bg: String,
 }
 
+/// The in-game overlay: a small click-through panel in a corner of the Roblox window.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OverlaySettings {
+    pub on: bool,
+    /// frames per second in the game (needs the FPS helper, set up once)
+    pub fps: bool,
+    /// round trip to the server's address
+    pub ping: bool,
+    /// the server's own FPS and its players' average ping, as Roblox reports them
+    pub server: bool,
+    /// "tl" | "tr" | "bl" | "br"
+    pub corner: String,
+}
+
+impl Default for OverlaySettings {
+    fn default() -> Self {
+        Self { on: false, fps: true, ping: true, server: true, corner: "tr".into() }
+    }
+}
+
 impl Default for ProfileSettings {
     fn default() -> Self {
         Self { public: false, hours: true, top: true, recent: false, favs: true, bg: "aurora".into() }
@@ -110,6 +135,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             profile: ProfileSettings::default(),
+            overlay: OverlaySettings::default(),
             lang: "auto".into(),
             theme: "black".into(),
             splash_style: "cover".into(),
@@ -125,6 +151,7 @@ impl Default for Settings {
             companions: Vec::new(),
             animations: true,
             glass: true,
+            mini: false,
             sounds: true,
             mods: ModSettings::default(),
             discord: DiscordSettings::default(),

@@ -34,6 +34,9 @@ const tabs: Array<{ page: Page; icon: string; key: Key }> = [
   { page: "activity", icon: "activity", key: "nav.activity" },
 ];
 
+/** Pages AniBlox Mini keeps. */
+export const MINI_PAGES: Page[] = ["home", "games", "mods"];
+
 const studioTabs: Array<{ page: Page; icon: string; ru: string; en: string }> = [
   { page: "projects", icon: "box", ru: "Проекты", en: "Projects" },
   { page: "plugins", icon: "plug", ru: "Плагины", en: "Plugins" },
@@ -44,8 +47,9 @@ const studioTabs: Array<{ page: Page; icon: string; ru: string; en: string }> = 
 
 /** Page tabs with a highlight that slides from tab to tab. */
 function Tabs() {
-  const { t, L, page, go, mode } = useStore();
-  const list = mode === "studio" ? studioTabs.map((x) => ({ ...x, label: L(x.ru, x.en) })) : tabs.map((x) => ({ ...x, label: t(x.key) }));
+  const { t, L, page, go, mode, settings } = useStore();
+  const mini = !!settings?.mini && mode !== "studio";
+  const list = mode === "studio" ? studioTabs.map((x) => ({ ...x, label: L(x.ru, x.en) })) : tabs.filter((x) => !mini || MINI_PAGES.includes(x.page)).map((x) => ({ ...x, label: t(x.key) }));
   const wrap = useRef<HTMLElement | null>(null);
   const [pill, setPill] = useState<{ x: number; w: number } | null>(null);
   useLayoutEffect(() => {
@@ -56,7 +60,7 @@ function Tabs() {
     measure();
     window.addEventListener("resize", measure);
     return () => window.removeEventListener("resize", measure);
-  }, [page, t, mode]);
+  }, [page, t, mode, mini]);
   return (
     <nav className="tabs" ref={wrap} aria-label="AniBlox" key={mode}>
       <span className={`tabs__pill ${pill ? "" : "tabs__pill--off"}`} style={pill ? { transform: `translateX(${pill.x}px)`, width: pill.w } : undefined} />
@@ -201,7 +205,8 @@ function useWindowDrag() {
 }
 
 function TopBar() {
-  const { t, L, page, go, status } = useStore();
+  const { t, L, page, go, status, settings } = useStore();
+  const mini = !!settings?.mini;
   const win = getCurrentWindow();
   const drag = useWindowDrag();
   return (
@@ -209,16 +214,22 @@ function TopBar() {
       <div className="top__brand">
         <div className="brand__col">
           <Brandmark />
-          <ModeSwitch />
+          <span className="mini-x"><ModeSwitch /></span>
         </div>
         <div className="brand__col brand__col--text">
-          <span>AniBlox{status?.test && <b className="brand__test">TEST</b>}</span>
+          <span>AniBlox{(mini || status?.test) && (
+            // Mini and the test build can both be on: two marks side by side, Mini filled, Test outlined
+            <span className="brand__tags">
+              {mini && <b className="brand__test brand__test--mini">MINI</b>}
+              {status?.test && <b className={`brand__test ${mini ? "brand__test--line" : ""}`}>TEST</b>}
+            </span>
+          )}</span>
           <StudioWord />
         </div>
       </div>
       <Tabs />
       <div className="top__right">
-        <Bell />
+        <span className="mini-x"><Bell /></span>
         <button className="gear" aria-label={L("Быстрый поиск", "Quick search")} title={L("Быстрый поиск (Ctrl+K)", "Quick search (Ctrl+K)")} onClick={openPalette}><Icon name="search" size={18} /></button>
         <AccountChip />
         <button className={`gear ${page === "settings" ? "gear--on" : ""}`} aria-label={t("nav.settings")} title={t("nav.settings")} onClick={() => go("settings")}>
@@ -432,8 +443,12 @@ function useModeSwap(mode: string): boolean {
 }
 
 export function App() {
-  const { page, prevPage, settings, mode, status } = useStore();
+  const { page, prevPage, settings, mode, status, go } = useStore();
   usePointerVars();
+  // Mini keeps a few pages: leaving the others for Home
+  useEffect(() => {
+    if (settings?.mini && mode === "play" && page !== "settings" && !MINI_PAGES.includes(page)) go("home");
+  }, [settings?.mini, mode, page, go]);
   useCalm(!!status?.robloxPlaying);
   const swapping = useModeSwap(mode);
   // pages slide in from the side of the tab you came from; a mode switch rises in instead.

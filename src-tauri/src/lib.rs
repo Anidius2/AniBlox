@@ -19,6 +19,7 @@ mod catalog;
 mod theme;
 mod multi;
 mod notify;
+mod overlay;
 mod procs;
 mod protocol;
 mod shortcuts;
@@ -68,6 +69,10 @@ fn set_taskbar_id(id: &str) {
 
 pub fn run() {
     set_taskbar_id(&context().config().identifier);
+    // `--fps-helper` (from the scheduled task): the overlay's frame counter, no window
+    if overlay::fps_helper_intercept() {
+        return;
+    }
     // `--uninstall` (from Windows' Apps list): the uninstaller window instead of the launcher
     if uninstall::intercept(context) {
         return;
@@ -136,6 +141,7 @@ pub fn run() {
             wishlist::start(app.handle());
             gameupdates::start(app.handle());
             catalog::watch(app.handle());
+            overlay::start(app.handle());
             jumplist::refresh(app.handle());
             shots::start(app.handle());
             studio::start(app.handle());
@@ -146,6 +152,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             site::site_status,
+            overlay::overlay_fps_status,
+            overlay::overlay_fps_setup,
+            overlay::overlay_fps_remove,
             site::site_verify,
             site::site_forget,
             site::site_keep_render,

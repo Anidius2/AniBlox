@@ -7,9 +7,10 @@ import { themes } from "../themes";
 import { DiscordHooks } from "./DiscordHooks";
 import { Hotkeys, NetCheck, Notifications, Pictures, RobloxExtras, RobloxGraphics, ThemeEditor, Toggle, Updates } from "./SettingsParts";
 import { SiteProfile } from "../components/SiteProfile";
+import { OverlaySettingsTile } from "../components/OverlaySettings";
 import { ImportRow } from "../components/ImportAsk";
 
-export type SettingsTab = "look" | "profile" | "graphics" | "roblox" | "notify" | "discord" | "keys" | "cache" | "net" | "updates" | "about";
+export type SettingsTab = "look" | "profile" | "overlay" | "graphics" | "roblox" | "notify" | "discord" | "keys" | "cache" | "net" | "updates" | "about";
 let pendingTab: SettingsTab | null = null;
 /** Opens a section of the settings (the page may not be open yet: it picks it up when it mounts). */
 export function openSettingsTab(tab: SettingsTab) {
@@ -18,7 +19,18 @@ export function openSettingsTab(tab: SettingsTab) {
 }
 
 export function SettingsPage() {
-  const { t, L, settings, update, status, refreshStatus, fail, toast, confirm, lang, launch, remember } = useStore();
+  const { t, L, settings, update, status, refreshStatus, fail, toast, confirm, lang, launch, remember, mode, switchMode } = useStore();
+  // Mini on or off: the window rearranges itself in one animated step (View Transitions)
+  const toggleMini = async (on: boolean) => {
+    const change = async () => {
+      if (on && mode === "studio") await switchMode("play");
+      await update({ mini: on }, { label: "AniBlox Mini" });
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    };
+    const doc = document as Document & { startViewTransition?: (cb: () => Promise<void>) => unknown };
+    if (doc.startViewTransition && settings?.animations !== false) doc.startViewTransition(change);
+    else await change();
+  };
   const [cache, setCache] = useState<CacheInfo | null>(null);
   const [moving, setMoving] = useState(false);
   const [tab, setTab] = useState<SettingsTab>(() => pendingTab ?? "look");
@@ -121,7 +133,7 @@ export function SettingsPage() {
     <div className="page">
       <div className="headline"><h1>{t("set.title")}</h1></div>
       <nav className="subtabs">
-        {([["look", t("set.look")], ["profile", L("Профиль", "Profile")], ["graphics", L("Графика Roblox", "Roblox graphics")], ["roblox", t("set.roblox")], ["notify", L("Уведомления", "Notifications")], ["discord", "Discord"], ["keys", L("Клавиши", "Hotkeys")], ["cache", t("set.cache")], ["net", L("Сеть", "Network")], ["updates", L("Обновления", "Updates")], ["about", t("set.about")]] as const).map(([id, label]) => (
+        {([["look", t("set.look")], ["profile", L("Профиль", "Profile")], ["overlay", L("Оверлей", "Overlay")], ["graphics", L("Графика Roblox", "Roblox graphics")], ["roblox", t("set.roblox")], ["notify", L("Уведомления", "Notifications")], ["discord", "Discord"], ["keys", L("Клавиши", "Hotkeys")], ["cache", t("set.cache")], ["net", L("Сеть", "Network")], ["updates", L("Обновления", "Updates")], ["about", t("set.about")]] as const).map(([id, label]) => (
           <button key={id} className={`subtab ${tab === id ? "subtab--on" : ""}`} onClick={(e) => { setTab(id); e.currentTarget.scrollIntoView({ inline: "nearest", block: "nearest", behavior: "smooth" }); }}>{label}</button>
         ))}
       </nav>
@@ -140,6 +152,14 @@ export function SettingsPage() {
               </button>
             ))}
           </div>
+        </div>
+
+        <div className="setting">
+          <div className="setting__text">
+            <span className="strong">AniBlox Mini</span>
+            <span className="muted small">{L("Короткий интерфейс: Главная, Игры и Моды. Остальные разделы и плашки скрываются, настройки и данные сохраняются. Выключается здесь же.", "A short interface: Home, Games and Mods. Other sections and panels are hidden; settings and data stay. Turned off here.")}</span>
+          </div>
+          <Toggle on={!!settings.mini} label="mini" onChange={(v) => void toggleMini(v)} />
         </div>
 
         <div className="setting">
@@ -200,6 +220,7 @@ export function SettingsPage() {
       </section>}
 
       {tab === "profile" && <SiteProfile />}
+      {tab === "overlay" && <OverlaySettingsTile />}
       {tab === "notify" && <Notifications />}
       {tab === "discord" && <DiscordHooks />}
       {tab === "keys" && <Hotkeys />}

@@ -39,6 +39,8 @@ aes-gcm = "0.10"
 winreg = "0.55"
 # dragging a game out of the window drops a real shortcut file (OLE drag and drop)
 drag = "2"
+# the in-game FPS counter: frames counted from Windows' own event tracing (no access to Roblox itself)
+ferrisetw = "1.2"
 windows = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_System_Diagnostics_ToolHelp",
@@ -67,6 +69,7 @@ windows = { version = "0.61", features = [
   "Win32_Networking_WinSock",
   "Win32_Storage_FileSystem",
   "Win32_Graphics_Gdi",
+  "Win32_System_Registry",
 ] }
 
 [profile.release]

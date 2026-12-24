@@ -103,7 +103,7 @@ pub struct Place {
 /// One probe with a short timeout; a second one only if the first answered (best of two).
 /// Many Roblox addresses don't answer pings at all; then None.
 #[cfg(windows)]
-fn icmp_ping(ip: &str) -> Option<u32> {
+pub(crate) fn icmp_ping(ip: &str) -> Option<u32> {
     use windows::Win32::NetworkManagement::IpHelper::{IcmpCloseHandle, IcmpCreateFile, IcmpSendEcho, ICMP_ECHO_REPLY};
     let addr: std::net::Ipv4Addr = ip.parse().ok()?;
     let dest = u32::from_ne_bytes(addr.octets());
@@ -127,7 +127,7 @@ fn icmp_ping(ip: &str) -> Option<u32> {
 }
 
 #[cfg(not(windows))]
-fn icmp_ping(_ip: &str) -> Option<u32> {
+pub(crate) fn icmp_ping(_ip: &str) -> Option<u32> {
     None
 }
 

@@ -118,7 +118,7 @@ if (typeof window !== "undefined") {
 function describeChange(keys: string[], before: Settings, next: Settings, lang: "ru" | "en"): string {
   const ru = lang === "ru";
   const NAMES: Record<string, [string, string]> = {
-    theme: ["Тема", "Theme"], glass: ["Стекло", "Glass"], lang: ["Язык", "Language"], splashStyle: ["Окно загрузки", "Loading window"],
+    theme: ["Тема", "Theme"], glass: ["Стекло", "Glass"], mini: ["AniBlox Mini", "AniBlox Mini"], lang: ["Язык", "Language"], splashStyle: ["Окно загрузки", "Loading window"],
     sounds: ["Звуки интерфейса", "Interface sounds"], animations: ["Анимации", "Animations"], closeToTray: ["Сворачивание в трей", "Close to tray"],
     autostart: ["Запуск с Windows", "Start with Windows"], closeRobloxFully: ["Закрывать Roblox полностью", "Close Roblox fully"],
     autoClean: ["Автоочистка", "Auto clean"], autoUpdate: ["Автообновление", "Auto update"], customTheme: ["Своя тема", "Custom theme"],
@@ -322,6 +322,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (/^#[0-9a-f]{6}$/i.test(accent)) void api.hooksColor(accent).catch(() => {});
     document.documentElement.dataset.motion = settings.animations ? "on" : "off";
     document.documentElement.classList.toggle("no-glass", !settings.glass);
+    document.documentElement.classList.toggle("is-mini", !!settings.mini);
     setSoundsEnabled(settings.sounds);
     document.documentElement.lang = lang;
     void api.trayLang(lang).catch(() => {});

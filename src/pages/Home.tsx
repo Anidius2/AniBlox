@@ -157,7 +157,7 @@ export function Home() {
       </section>
 
       <div className="side">
-        <section className="tile">
+        <section className="tile mini-x">
           <h2 className="tile__title"><Icon name="link" size={17} /> {t("home.join")}</h2>
           <form className="join" onSubmit={(e) => { e.preventDefault(); if (link.trim()) void play(link); }}>
             <input className="input" value={link} onChange={(e) => setLink(e.target.value)} placeholder={t("home.joinPh")} spellCheck={false} />
@@ -173,7 +173,7 @@ export function Home() {
           </form>
         </section>
 
-        <section className="tile">
+        <section className="tile mini-x">
           <div className="tile__head">
             <h2 className="tile__title"><Icon name="flags" size={17} /> {t("home.profile")}</h2>
             <button className="linkbtn" onClick={() => go("flags")}>{L("Изменить", "Edit")} →</button>
@@ -226,7 +226,7 @@ export function Home() {
           </section>
         )}
 
-        <div className="mini-actions">
+        <div className="mini-actions mini-x">
           <button className="mini" disabled={checking} onClick={() => void check()}>
             <Icon name="refresh" size={16} /> {t("home.checkUpdate")}
           </button>
@@ -269,7 +269,7 @@ export function Home() {
       )}
 
       {friends.length > 0 && (
-        <section className="home__row">
+        <section className="home__row mini-x">
           <h2 className="section-title">{L("Друзья в игре", "Friends playing")}</h2>
           <div className="friends">{friends.slice(0, 6).map((f, i) => <FriendCard key={f.id} f={f} i={i} />)}</div>
         </section>

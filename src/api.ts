@@ -20,11 +20,14 @@ export interface Settings {
   multiInstance: boolean;
   animations: boolean;
   glass: boolean;
+  /** AniBlox Mini: a short interface */
+  mini: boolean;
   sounds: boolean;
   mods: ModSettings;
   discord: DiscordSettings;
   favorites: FavGame[];
   profile: ProfileSettings;
+  overlay: OverlaySettings;
   autoClean: boolean;
   lastClean: number;
   autoUpdate: boolean;
@@ -119,6 +122,9 @@ export interface ThemeSettings {
   /** background pictures that are still files */
   backgrounds: boolean;
 }
+
+/** The in-game overlay. */
+export interface OverlaySettings { on: boolean; fps: boolean; ping: boolean; server: boolean; corner: "tl" | "tr" | "bl" | "br" }
 
 /** The public profile page on aniblox.pages.dev/u/<name>. */
 export interface ProfileSettings { public: boolean; hours: boolean; top: boolean; recent: boolean; favs: boolean; bg: string }
@@ -563,6 +569,9 @@ export const api = {
   avatarDelete: (id: string) => invoke<Wardrobe>("avatar_delete", { id }),
   avatarForGame: (placeId: number, game: string, outfit: string | null) => invoke<Wardrobe>("avatar_for_game", { placeId, game, outfit }),
   avatarOwned: (assetIds: number[]) => invoke<number[]>("avatar_owned", { assetIds }),
+  overlayFpsStatus: () => invoke<{ ready: boolean }>("overlay_fps_status"),
+  overlayFpsSetup: () => invoke<{ ready: boolean }>("overlay_fps_setup"),
+  overlayFpsRemove: () => invoke<{ ready: boolean }>("overlay_fps_remove"),
   siteStatus: () => invoke<SiteStatus>("site_status"),
   siteVerify: () => invoke<SiteStatus>("site_verify"),
   siteForget: () => invoke<SiteStatus>("site_forget"),
