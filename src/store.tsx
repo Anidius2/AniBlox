@@ -65,6 +65,9 @@ interface Store {
   showGame: (placeId: number | null) => void;
   /** a catalog mod the AniBlox site asked to show (aniblox://mod/<id>) */
   focusMod: string | null;
+  /** a mod set opened from a link (base64url data), shown over the Mods page */
+  sharedSet: string | null;
+  setSharedSet: (data: string | null) => void;
   setFocusMod: (id: string | null) => void;
   account: Account | null;
   setAccount: (a: Account | null) => void;
@@ -166,6 +169,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [prevPage, setPrevPage] = useState<Page>("home");
   const [openGame, setOpenGame] = useState<number | null>(null);
   const [focusMod, setFocusMod] = useState<string | null>(null);
+  const [sharedSet, setSharedSet] = useState<string | null>(null);
   const [account, setAccount] = useState<Account | null>(null);
   const [menu, setMenu] = useState<Store["menu"]>(null);
   const [appUpdate, setAppUpdate] = useState<AppUpdate | null>(null);
@@ -246,10 +250,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const offAcc = listen<Account | null>("account", (e) => setAccount(e.payload));
     // the tray can switch the mode too
     const offMode = listen("mode", () => void api.getSettings().then(setSettings).catch(() => {}));
-    // a mod from the site's catalog: the Mods page with that mod in view
-    const showMod = (id: string | null) => {
-      if (!id) return;
-      setFocusMod(id);
+    // a link from the site: a catalog mod in view, or a shared mod set over the Mods page
+    const showMod = (link: string | null) => {
+      if (!link) return;
+      const [kind, ...rest] = link.split("/");
+      const body = rest.join("/");
+      if (kind === "mod") setFocusMod(body);
+      else if (kind === "set") setSharedSet(body);
+      else return;
       go("mods");
     };
     void api.modsCatalogPending().then(showMod).catch(() => {});
@@ -471,7 +479,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [lang, update]);
 
   const value: Store = {
-    settings, lang, t, L, update, status, refreshStatus, launch, page, prevPage, go, openGame, showGame, focusMod, setFocusMod, account, setAccount,
+    settings, lang, t, L, update, status, refreshStatus, launch, page, prevPage, go, openGame, showGame, focusMod, setFocusMod, sharedSet, setSharedSet, account, setAccount,
     remember, menu, openMenu, closeMenu, isFavorite, toggleFavorite, appUpdate, heroImage, splashImage, refreshImages,
     toasts, toast, fail, confirm, confirmReq, closeConfirm, mode, switchMode, studioInstall, setStudioInstall, people, openPeople, closePeople, avatar, openAvatar, closeAvatar,
   };

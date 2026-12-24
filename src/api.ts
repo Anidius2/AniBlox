@@ -139,7 +139,17 @@ export interface CatalogMod {
   files: { url: string; path: string }[];
   /** mods of one group replace the same files: one is on at a time */
   group: string;
+  /** what it changes: kind → number of files (sky, cursor, shiftlock, death, sound, font, icons, other) */
+  parts: Record<string, number>;
+  /** kinds to install when some are held back (outdated parts); empty = all */
+  allow: string[];
   installed: boolean;
+}
+
+export interface CatalogList {
+  mods: CatalogMod[];
+  /** installed entries: a mod id, or "<id>#<kind>" for one part of a pack */
+  installed: string[];
 }
 
 export interface DiscordSettings {
@@ -482,8 +492,9 @@ export const api = {
   splashDemo: () => invoke<void>("splash_demo"),
   openLauncher: () => invoke<void>("open_launcher"),
   modsInfo: () => invoke<ModsInfo>("mods_info"),
-  modsCatalog: () => invoke<CatalogMod[]>("mods_catalog"),
-  modsCatalogInstall: (m: CatalogMod) => invoke<ModSettings>("mods_catalog_install", { id: m.id, url: m.download, files: m.files, group: m.group }),
+  modsCatalog: () => invoke<CatalogList>("mods_catalog"),
+  /** installs a catalog entry: the whole mod, or only some kinds of its files */
+  modsCatalogInstall: (key: string, m: CatalogMod, parts: string[]) => invoke<ModSettings>("mods_catalog_install", { id: key, url: m.download, files: m.files, group: m.group, parts }),
   modsCatalogRemove: (id: string) => invoke<ModSettings>("mods_catalog_remove", { id }),
   modsCatalogPending: () => invoke<string | null>("mods_catalog_pending"),
   themeStatus: () => invoke<ThemeStatus>("theme_status"),
