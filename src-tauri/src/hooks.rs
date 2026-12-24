@@ -578,14 +578,15 @@ async fn push_config(s: &Store) -> Res<()> {
     kv_put(&token, c, "config", cfg.to_string()).await
 }
 
-/// Tells the cloud whether someone is at this PC (KV "pc": {"until": ms}). Written only when it
-/// changes and every 10 minutes while in use: the free plan allows 1000 KV writes a day.
+/// Tells the cloud whether someone is at this PC (KV "pc": {"until": ms}). Written only while the
+/// PC is in use, every 12 minutes; when it stops being used the mark simply runs out. The free
+/// plan allows 1000 KV writes a day for the whole Cloudflare account.
 async fn heartbeat(s: &Store, in_use: bool) -> Res<()> {
     let c = s.cloud.as_ref().ok_or("Облако не подключено")?;
     let token = open(&c.token).ok_or("Токен Cloudflare не читается")?;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
-    // in use: counts as at the PC for 12 more minutes (the next heartbeat comes in 10)
-    let until = if in_use { now + 12 * 60 * 1000 } else { 0 };
+    // in use: counts as at the PC for 15 more minutes (the next heartbeat comes in 12)
+    let until = if in_use { now + 15 * 60 * 1000 } else { 0 };
     kv_put(&token, c, "pc", json!({ "until": until }).to_string()).await
 }
 
@@ -602,9 +603,14 @@ fn watch_pc() {
                 continue;
             }
             let now = pc_in_use();
-            if last != Some(now) || (now && since.elapsed() > Duration::from_secs(600)) {
-                if heartbeat(&s, now).await.is_ok() {
-                    last = Some(now);
+            if !now {
+                // nothing is written: the last mark runs out by itself within 15 minutes
+                last = Some(false);
+                continue;
+            }
+            if last != Some(true) || since.elapsed() > Duration::from_secs(12 * 60) {
+                if heartbeat(&s, true).await.is_ok() {
+                    last = Some(true);
                     since = std::time::Instant::now();
                 }
             }

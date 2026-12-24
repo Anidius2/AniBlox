@@ -242,10 +242,14 @@ function Editor({ open }: { open: NonNullable<ReturnType<typeof useStore>["avata
   const share = async () => {
     if (!look) return;
     const types = new Map(worn.map((x) => [x.id, x] as const));
+    const img = image.startsWith("https://") ? image : "";
+    // a confirmed account keeps the picture on the site for 90 days; otherwise Roblox's link
+    const kept = img ? await api.siteKeepRender(img).catch(() => "") : "";
     const link = outfitLink({
+      ...(kept ? { r: kept } : {}),
       by: account?.displayName || account?.name || "",
       u: account?.id ?? 0,
-      i: image.startsWith("https://") ? image : "",
+      i: img,
       a: look.assets.map((x) => [x.id, types.get(x.id)?.typeId ?? 0, types.get(x.id)?.name ?? ""] as [number, number, string]),
       b: look.bodyColors,
       s: look.scales,

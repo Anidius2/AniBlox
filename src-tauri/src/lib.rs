@@ -32,6 +32,7 @@ mod net;
 mod selfupdate;
 mod settings;
 mod shell;
+mod site;
 mod studio;
 mod system;
 mod tray;
@@ -144,6 +145,10 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            site::site_status,
+            site::site_verify,
+            site::site_forget,
+            site::site_keep_render,
             settings::get_settings,
             settings::set_settings,
             launch::launch_state,

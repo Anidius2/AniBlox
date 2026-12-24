@@ -119,6 +119,8 @@ export interface ThemeSettings {
   backgrounds: boolean;
 }
 
+export interface SiteStatus { signedIn: boolean; verified: boolean }
+
 export interface ThemeStatus {
   ready: boolean;
   version: string;
@@ -557,6 +559,11 @@ export const api = {
   avatarDelete: (id: string) => invoke<Wardrobe>("avatar_delete", { id }),
   avatarForGame: (placeId: number, game: string, outfit: string | null) => invoke<Wardrobe>("avatar_for_game", { placeId, game, outfit }),
   avatarOwned: (assetIds: number[]) => invoke<number[]>("avatar_owned", { assetIds }),
+  siteStatus: () => invoke<SiteStatus>("site_status"),
+  siteVerify: () => invoke<SiteStatus>("site_verify"),
+  siteForget: () => invoke<SiteStatus>("site_forget"),
+  /** keeps a Roblox render on the site for a shared look; the key goes into the link */
+  siteKeepRender: (img: string) => invoke<string>("site_keep_render", { img }),
   avatarOfUser: (userId: number) => invoke<AvatarNow>("avatar_of_user", { userId }),
   catalogSearch: (keyword: string, cursor: string) => invoke<{ items: CatItem[]; next: string }>("catalog_search", { keyword, cursor }),
   hooksColor: (hex: string) => invoke<void>("hooks_color", { hex }),

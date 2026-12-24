@@ -40,6 +40,8 @@ export interface SharedOutfit {
   u: number;
   /** a Roblox render of the look (rbxcdn, kept by Roblox for a while) */
   i: string;
+  /** the same render kept on the site for 90 days (verified accounts) */
+  r?: string;
   a: [number, number, string][];
   b: Record<string, string> | null;
   s: Record<string, number> | null;

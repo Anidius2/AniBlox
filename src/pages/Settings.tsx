@@ -6,9 +6,10 @@ import { isBusy, phaseText, useStore } from "../store";
 import { themes } from "../themes";
 import { DiscordHooks } from "./DiscordHooks";
 import { Hotkeys, NetCheck, Notifications, Pictures, RobloxExtras, RobloxGraphics, ThemeEditor, Toggle, Updates } from "./SettingsParts";
+import { SiteProfile } from "../components/SiteProfile";
 import { ImportRow } from "../components/ImportAsk";
 
-export type SettingsTab = "look" | "graphics" | "roblox" | "notify" | "discord" | "keys" | "cache" | "net" | "updates" | "about";
+export type SettingsTab = "look" | "profile" | "graphics" | "roblox" | "notify" | "discord" | "keys" | "cache" | "net" | "updates" | "about";
 let pendingTab: SettingsTab | null = null;
 /** Opens a section of the settings (the page may not be open yet: it picks it up when it mounts). */
 export function openSettingsTab(tab: SettingsTab) {
@@ -120,7 +121,7 @@ export function SettingsPage() {
     <div className="page">
       <div className="headline"><h1>{t("set.title")}</h1></div>
       <nav className="subtabs">
-        {([["look", t("set.look")], ["graphics", L("Графика Roblox", "Roblox graphics")], ["roblox", t("set.roblox")], ["notify", L("Уведомления", "Notifications")], ["discord", "Discord"], ["keys", L("Клавиши", "Hotkeys")], ["cache", t("set.cache")], ["net", L("Сеть", "Network")], ["updates", L("Обновления", "Updates")], ["about", t("set.about")]] as const).map(([id, label]) => (
+        {([["look", t("set.look")], ["profile", L("Профиль", "Profile")], ["graphics", L("Графика Roblox", "Roblox graphics")], ["roblox", t("set.roblox")], ["notify", L("Уведомления", "Notifications")], ["discord", "Discord"], ["keys", L("Клавиши", "Hotkeys")], ["cache", t("set.cache")], ["net", L("Сеть", "Network")], ["updates", L("Обновления", "Updates")], ["about", t("set.about")]] as const).map(([id, label]) => (
           <button key={id} className={`subtab ${tab === id ? "subtab--on" : ""}`} onClick={(e) => { setTab(id); e.currentTarget.scrollIntoView({ inline: "nearest", block: "nearest", behavior: "smooth" }); }}>{label}</button>
         ))}
       </nav>
@@ -198,6 +199,7 @@ export function SettingsPage() {
         </div>
       </section>}
 
+      {tab === "profile" && <SiteProfile />}
       {tab === "notify" && <Notifications />}
       {tab === "discord" && <DiscordHooks />}
       {tab === "keys" && <Hotkeys />}
