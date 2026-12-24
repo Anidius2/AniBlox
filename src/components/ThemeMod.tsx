@@ -138,6 +138,7 @@ export function ThemeMod({ m, set }: { m: ModSettings; set: (patch: Partial<ModS
           <label className="check"><input type="checkbox" checked={t.cursors} onChange={(e) => put({ cursors: e.target.checked })} /> {L("Курсоры", "Cursors")}</label>
           <label className="check"><input type="checkbox" checked={t.shiftlock} onChange={(e) => put({ shiftlock: e.target.checked })} /> Shift-lock</label>
           <label className="check"><input type="checkbox" checked={t.emoteWheel} onChange={(e) => put({ emoteWheel: e.target.checked })} /> {L("Колесо эмоций", "Emote wheel")}</label>
+          <label className="check" title={L("Фон аватара, страницы игры, загрузки и входа. Основной фон приложения задаётся кодом Roblox и не меняется.", "Avatar, game page, loading and sign-in backgrounds. The app's main background is drawn by Roblox's code and doesn't change.")}><input type="checkbox" checked={t.backgrounds} onChange={(e) => put({ backgrounds: e.target.checked })} /> {L("Фоновые картинки", "Background pictures")}</label>
         </div>
       </div>
       {(coveredCursor || coveredLock) && (

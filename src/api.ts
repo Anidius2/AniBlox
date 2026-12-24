@@ -115,6 +115,8 @@ export interface ThemeSettings {
   cursors: boolean;
   shiftlock: boolean;
   emoteWheel: boolean;
+  /** background pictures that are still files */
+  backgrounds: boolean;
 }
 
 export interface ThemeStatus {

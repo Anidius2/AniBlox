@@ -30,7 +30,12 @@ fn out_dir() -> PathBuf {
 struct Made {
     guid: String,
     theme: Option<ThemeSettings>,
+    /// how AniBlox makes themes: a theme made by an older way is made again
+    way: u32,
 }
+
+/// 2: background pictures added
+const WAY: u32 = 2;
 
 fn made() -> Made {
     read_json(&root().join("made.json")).unwrap_or_default()
@@ -39,7 +44,7 @@ fn made() -> Made {
 /// The theme files are for this Roblox and these colours.
 fn fresh(t: &ThemeSettings) -> bool {
     let m = made();
-    m.guid == crate::deploy::installed().version_guid && m.theme.as_ref() == Some(t) && out_dir().is_dir()
+    m.way == WAY && m.guid == crate::deploy::installed().version_guid && m.theme.as_ref() == Some(t) && out_dir().is_dir()
 }
 
 /// Theme files for the overlay (only when on and made for the installed Roblox).
@@ -130,13 +135,116 @@ pub async fn ensure(settings: &crate::settings::Settings, progress: std::sync::A
     .await
     .map_err(|e| e.to_string())??;
 
+    if t.backgrounds {
+        let (part2, cache2, t2) = (part.clone(), cache.clone(), t.clone());
+        let hash2 = hash.clone();
+        tokio::task::spawn_blocking(move || tint_backgrounds(&cache2, &hash2, &part2, &t2)).await.map_err(|e| e.to_string())??;
+    }
+
     // swap in the new files, then record what they were made from
     let out = out_dir();
     let _ = std::fs::remove_dir_all(&out);
     std::fs::rename(&part, &out).ctx("Папка темы")?;
-    write_json(&root().join("made.json"), &Made { guid: inst.version_guid.clone(), theme: Some(t) })?;
+    write_json(&root().join("made.json"), &Made { guid: inst.version_guid.clone(), theme: Some(t), way: WAY })?;
     progress(1.0);
     Ok(true)
+}
+
+/// Background pictures that are still files (most of the app's background is drawn by code inside
+/// RobloxPlayerBeta.exe and can't be changed by files): (package, path inside it, path in Roblox).
+const BACKGROUNDS: [(&str, &str, &str); 9] = [
+    ("extracontent-textures", "ui/AvatarExperience/PPEWidgetBackgroundDarkTheme.png", "ExtraContent/textures"),
+    ("extracontent-textures", "ui/LuaApp/graphic/player-tile-background-dark.png", "ExtraContent/textures"),
+    ("extracontent-textures", "ui/LuaApp/graphic/GameDetailsBackground/abkg_general.jpg", "ExtraContent/textures"),
+    ("extracontent-textures", "ui/LuaApp/graphic/GameDetailsBackground/loadingBkg_base.jpg", "ExtraContent/textures"),
+    ("extracontent-textures", "ui/LuaApp/graphic/Auth/gradient_bg.jpg", "ExtraContent/textures"),
+    ("content-textures2", "ui/Emotes/Large/CircleBackground.png", "content/textures"),
+    ("content-textures2", "ui/Emotes/Large/CircleBackground@2x.png", "content/textures"),
+    ("content-textures2", "ui/Emotes/Large/CircleBackground@3x.png", "content/textures"),
+    ("content-textures2", "ui/Emotes/Small/CircleBackground.png", "content/textures"),
+];
+
+fn parse_colors(t: &ThemeSettings) -> Vec<[f32; 3]> {
+    t.colors
+        .iter()
+        .filter_map(|c| {
+            let c = c.trim().trim_start_matches('#');
+            let v = u32::from_str_radix(c, 16).ok().filter(|_| c.len() == 6)?;
+            Some([((v >> 16) & 255) as f32, ((v >> 8) & 255) as f32, (v & 255) as f32])
+        })
+        .collect()
+}
+
+fn luma(c: [f32; 3]) -> f32 {
+    0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+}
+
+/// The gradient at 0..1 along it.
+fn at(cols: &[[f32; 3]], t: f32) -> [f32; 3] {
+    if cols.len() == 1 {
+        return cols[0];
+    }
+    let p = t.clamp(0.0, 1.0) * (cols.len() - 1) as f32;
+    let i = (p as usize).min(cols.len() - 2);
+    let f = p - i as f32;
+    let (a, b) = (cols[i], cols[i + 1]);
+    [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f]
+}
+
+/// Each pixel takes the gradient's colour at the same brightness (dark stays dark, alpha stays).
+fn tint(img: &mut image::RgbaImage, cols: &[[f32; 3]], angle: f32) {
+    let (w, h) = img.dimensions();
+    let (dx, dy) = (angle.to_radians().cos(), -angle.to_radians().sin());
+    let corners = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)].map(|(x, y): (f32, f32)| x * dx + y * dy);
+    let (lo, hi) = (corners.iter().cloned().fold(f32::MAX, f32::min), corners.iter().cloned().fold(f32::MIN, f32::max));
+    for (x, y, p) in img.enumerate_pixels_mut() {
+        let u = x as f32 / (w.max(2) - 1) as f32;
+        let v = y as f32 / (h.max(2) - 1) as f32;
+        let c = at(cols, ((u * dx + v * dy) - lo) / (hi - lo).max(1e-6));
+        let k = luma([p[0] as f32, p[1] as f32, p[2] as f32]) / luma(c).max(1.0);
+        for i in 0..3 {
+            p[i] = (c[i] * k).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
+fn tint_backgrounds(cache: &std::path::Path, hash: &str, out: &std::path::Path, t: &ThemeSettings) -> Res<()> {
+    use std::io::Read;
+    let cols = parse_colors(t);
+    if cols.is_empty() {
+        return Ok(());
+    }
+    for kind in ["extracontent-textures", "content-textures2"] {
+        let zip_path = cache.join(format!("{kind}-{hash}.zip"));
+        let Ok(file) = std::fs::File::open(&zip_path) else { continue };
+        let Ok(mut zip) = zip::ZipArchive::new(std::io::BufReader::new(file)) else { continue };
+        // names in Roblox packages use backslashes and sometimes a leading one
+        let names: Vec<String> = zip.file_names().map(String::from).collect();
+        for (pkg, rel, prefix) in BACKGROUNDS.iter().filter(|b| b.0 == kind) {
+            let _ = pkg;
+            let Some(name) = names.iter().find(|n| n.trim_start_matches(['\\', '/']).replace('\\', "/").eq_ignore_ascii_case(rel)) else { continue };
+            let mut bytes = Vec::new();
+            if zip.by_name(name).ok().and_then(|mut f| f.read_to_end(&mut bytes).ok()).is_none() {
+                continue;
+            }
+            let Ok(img) = image::load_from_memory(&bytes) else { continue };
+            let mut img = img.to_rgba8();
+            tint(&mut img, &cols, t.angle);
+            let to = out.join(prefix).join(rel);
+            if let Some(parent) = to.parent() {
+                std::fs::create_dir_all(parent).ctx("Папка темы")?;
+            }
+            let saved = if rel.ends_with(".jpg") {
+                image::DynamicImage::ImageRgba8(img).to_rgb8().save_with_format(&to, image::ImageFormat::Jpeg)
+            } else {
+                img.save_with_format(&to, image::ImageFormat::Png)
+            };
+            if let Err(e) = saved {
+                crate::util::log(format!("theme background {rel}: {e}"));
+            }
+        }
+    }
+    Ok(())
 }
 
 #[derive(Serialize)]

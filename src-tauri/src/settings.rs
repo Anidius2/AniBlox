@@ -152,11 +152,13 @@ pub struct ThemeSettings {
     pub cursors: bool,
     pub shiftlock: bool,
     pub emote_wheel: bool,
+    /// backgrounds that are still pictures (avatar panel, game page, loading, login, emote wheel) tinted too
+    pub backgrounds: bool,
 }
 
 impl Default for ThemeSettings {
     fn default() -> Self {
-        Self { on: false, colors: vec!["990000".into(), "FF006E".into()], angle: 45.0, cursors: false, shiftlock: false, emote_wheel: true }
+        Self { on: false, colors: vec!["990000".into(), "FF006E".into()], angle: 45.0, cursors: false, shiftlock: false, emote_wheel: true, backgrounds: true }
     }
 }
 
