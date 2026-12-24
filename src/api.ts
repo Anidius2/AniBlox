@@ -382,6 +382,7 @@ export interface Note {
   crash?: { placeId: number; jobId: string; name: string; icon: string; code: string } | null;
   /** a favourite game got an update */
   game?: { placeId: number; name: string; icon: string } | null;
+  mods?: { id: string; names: string[]; count: number; icon: string } | null;
 }
 
 /** Mod sets: the picks and own files of the Mods page, kept under a name. */

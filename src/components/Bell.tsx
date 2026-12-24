@@ -12,7 +12,7 @@ import { Icon } from "./Icon";
  * friends who started playing, cheaper wishes, crashes, updates — so a missed one isn't lost.
  */
 export function Bell() {
-  const { L, lang, fail } = useStore();
+  const { L, lang, fail, setFocusMod, go } = useStore();
   const [list, setList] = useState<Logged[]>([]);
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement | null>(null);
@@ -74,6 +74,13 @@ export function Bell() {
       title = L("Игра обновилась", "Game updated");
       text = L(`${g.name} · играть`, `${g.name} · play`);
       act = () => void api.notifyJoin(g.placeId, "").catch(fail);
+    } else if (n.mods) {
+      const md = n.mods;
+      img = md.icon;
+      icon = "mods";
+      title = md.count > 1 ? L(`Новые моды в каталоге: ${md.count}`, `New mods in the catalog: ${md.count}`) : L("Новый мод в каталоге", "New mod in the catalog");
+      text = md.names.join(", ") + (md.count > md.names.length ? "…" : "");
+      act = () => { setFocusMod(md.id); go("mods"); };
     } else if (n.update) {
       icon = "upload";
       title = L(`Вышел AniBlox ${n.update.version}`, `AniBlox ${n.update.version} is out`);
@@ -107,7 +114,7 @@ export function Bell() {
               {list.length > 0 && <button className="linkbtn" onClick={() => void api.notesClear().then(() => setList([])).catch(fail)}>{L("Очистить", "Clear")}</button>}
             </div>
             <div className="bell__list">
-              {list.length === 0 ? <p className="bell__empty muted">{L("Уведомлений нет. Здесь хранятся: друзья в игре, скидки из желаемого, обновления игр, вылеты.", "No notifications. Kept here: friends playing, wishlist deals, game updates, crashes.")}</p> : list.map(row)}
+              {list.length === 0 ? <p className="bell__empty muted">{L("Уведомлений нет. Здесь хранятся: друзья в игре, скидки из желаемого, обновления игр, новые моды, вылеты.", "No notifications. Kept here: friends playing, wishlist deals, game updates, new mods, crashes.")}</p> : list.map(row)}
             </div>
           </div>
         </div>,

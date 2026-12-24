@@ -317,3 +317,44 @@ pub fn show(app: &tauri::AppHandle, id: String) {
 pub fn mods_catalog_pending() -> Option<String> {
     PENDING.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
+
+/// New catalog mods: checked a while after start and then every 6 hours; new ids go to the bell
+/// as one quiet line. The first check only remembers what is there.
+pub fn watch(app: &tauri::AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(90)).await;
+        loop {
+            check_new(&app).await;
+            tokio::time::sleep(std::time::Duration::from_secs(6 * 3600)).await;
+        }
+    });
+}
+
+async fn check_new(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    let Ok(r) = crate::deploy::http().get(LIST).timeout(std::time::Duration::from_secs(15)).send().await else { return };
+    let Ok(list) = r.json::<List>().await else { return };
+    if list.mods.is_empty() {
+        return;
+    }
+    let path = crate::util::data_dir().join("catalog-seen.json");
+    let seen: Option<Vec<String>> = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    let ids: Vec<String> = list.mods.iter().map(|m| m.id.clone()).collect();
+    if let Some(seen) = &seen {
+        let fresh: Vec<&CatalogMod> = list.mods.iter().filter(|m| !seen.contains(&m.id)).collect();
+        if let Some(first) = fresh.first() {
+            let ru = app.state::<crate::settings::SettingsStore>().get().is_ru();
+            let names = fresh.iter().take(3).map(|m| if ru && !m.name_ru.is_empty() { m.name_ru.clone() } else { m.name.clone() }).collect();
+            crate::notify::new_mods(app, crate::notify::ModsNote { id: first.id.clone(), names, count: fresh.len(), icon: first.thumbnail.clone() });
+        }
+    }
+    // ids are never forgotten: a source that is down for a while must not make its mods "new" again
+    let mut keep: Vec<String> = seen.unwrap_or_default();
+    for id in ids {
+        if !keep.contains(&id) {
+            keep.push(id);
+        }
+    }
+    let _ = crate::util::write_json(&path, &keep);
+}

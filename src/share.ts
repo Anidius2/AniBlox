@@ -31,3 +31,27 @@ export function readSet(data: string): SharedSet | null {
 }
 
 export const setLink = (name: string, keys: string[]) => `${SITE}/set/#${pack({ v: 1, n: name.slice(0, 60), m: keys.slice(0, 40) } satisfies SharedSet)}`;
+
+/** A shared look: items [id, typeId, name], body colours, scales, rig, who wore it and a render. */
+export interface SharedOutfit {
+  v: 1;
+  /** the author's display name and user id */
+  by: string;
+  u: number;
+  /** a Roblox render of the look (rbxcdn, kept by Roblox for a while) */
+  i: string;
+  a: [number, number, string][];
+  b: Record<string, string> | null;
+  s: Record<string, number> | null;
+  t: string;
+}
+
+export function readOutfit(data: string): SharedOutfit | null {
+  const o = unpack<SharedOutfit>(data);
+  if (!o || !Array.isArray(o.a)) return null;
+  const a = o.a.filter((x) => Array.isArray(x) && Number.isSafeInteger(x[0]) && x[0] > 0).slice(0, 60).map((x) => [x[0], Number(x[1]) || 0, String(x[2] ?? "").slice(0, 80)] as [number, number, string]);
+  const img = typeof o.i === "string" && /^https:\/\/[a-z0-9.-]+\.rbxcdn\.com\//.test(o.i) ? o.i : "";
+  return { v: 1, by: String(o.by ?? "").slice(0, 40), u: Number(o.u) || 0, i: img, a, b: o.b && typeof o.b === "object" ? o.b : null, s: o.s && typeof o.s === "object" ? o.s : null, t: o.t === "R6" ? "R6" : "R15" };
+}
+
+export const outfitLink = (o: Omit<SharedOutfit, "v">) => `${SITE}/o/#${pack({ v: 1, ...o } satisfies SharedOutfit)}`;

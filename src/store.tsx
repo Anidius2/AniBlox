@@ -18,6 +18,8 @@ export interface AvatarOpen {
   forGame?: { placeId: number; name: string };
   /** dress like this user */
   likeUser?: { id: number; name: string };
+  /** a look from a shared link (base64url data) */
+  shared?: string;
 }
 
 interface Toast {
@@ -206,6 +208,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [avatar, setAvatar] = useState<AvatarOpen | null>(null);
   const openAvatar = useCallback((o?: AvatarOpen) => { setPeople(null); setAvatar(o ?? {}); }, []);
   const closeAvatar = useCallback(() => setAvatar(null), []);
+  const openAvatarRef = useRef(openAvatar);
+  openAvatarRef.current = openAvatar;
   const openPeople = useCallback((userId?: number) => setPeople(userId ?? 0), []);
   const closePeople = useCallback(() => setPeople(null), []);
   const nextId = useRef(1);
@@ -255,6 +259,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (!link) return;
       const [kind, ...rest] = link.split("/");
       const body = rest.join("/");
+      if (kind === "outfit") return openAvatarRef.current({ shared: body });
       if (kind === "mod") setFocusMod(body);
       else if (kind === "set") setSharedSet(body);
       else return;

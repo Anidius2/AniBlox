@@ -6,6 +6,7 @@ import { Icon } from "../components/Icon";
 import { useStore } from "../store";
 import { usePresence } from "../presence";
 import { sfx } from "../sfx";
+import { outfitLink, readOutfit } from "../share";
 import { useWishes, toggleWish, isWished, priceText, bestPrice, setWishes, restoreWish } from "../wishlist";
 import type { CatItem, Wish } from "../api";
 
@@ -93,7 +94,8 @@ export function AvatarEditor() {
 }
 
 function Editor({ open }: { open: NonNullable<ReturnType<typeof useStore>["avatar"]> }) {
-  const { L, fail, toast, closeAvatar, confirm } = useStore();
+  const { L, fail, toast, closeAvatar, confirm, account } = useStore();
+  const shared = useMemo(() => (open.shared ? readOutfit(open.shared) : null), [open.shared]);
   const [look, setLook] = useState<Look | null>(null);
   const [worn, setWorn] = useState<Worn[]>([]);
   const [image, setImage] = useState("");
@@ -236,6 +238,27 @@ function Editor({ open }: { open: NonNullable<ReturnType<typeof useStore>["avata
     }
   };
 
+  // the look that is on now, as a link: items with their names, body, rig and Roblox's render
+  const share = async () => {
+    if (!look) return;
+    const types = new Map(worn.map((x) => [x.id, x] as const));
+    const link = outfitLink({
+      by: account?.displayName || account?.name || "",
+      u: account?.id ?? 0,
+      i: image.startsWith("https://") ? image : "",
+      a: look.assets.map((x) => [x.id, types.get(x.id)?.typeId ?? 0, types.get(x.id)?.name ?? ""] as [number, number, string]),
+      b: look.bodyColors,
+      s: look.scales,
+      t: look.avatarType,
+    });
+    try {
+      await navigator.clipboard.writeText(link);
+      toast(L("Ссылка на образ скопирована", "Look link copied"), "ok");
+    } catch (e) {
+      fail(e);
+    }
+  };
+
   const wearSaved = (s: SavedLook) => {
     if (!look) return;
     sfx.play();
@@ -248,7 +271,7 @@ function Editor({ open }: { open: NonNullable<ReturnType<typeof useStore>["avata
     <div className="av__grid">
       <Stage image={image} drawing={drawing} rolling={rolling} look={look}
         onUndo={history.length ? undo : null} undoCount={history.length}
-        onShuffle={() => void shuffle()} onSave={() => void save()}
+        onShuffle={() => void shuffle()} onSave={() => void save()} onShare={() => void share()}
         onType={(t) => look && look.avatarType !== t && void apply({ ...look, avatarType: t }, worn, { assets: true, type: true })} />
 
       <div className="av__side">
@@ -263,6 +286,13 @@ function Editor({ open }: { open: NonNullable<ReturnType<typeof useStore>["avata
         </div>
 
         {open.likeUser && look && <LikeFriend who={open.likeUser} look={look} worn={worn} onWear={(l, w, what) => void apply(l, w, what)} />}
+        {open.shared && !shared && <div className="av__banner pop"><span className="warn">{L("Ссылка на образ повреждена", "The look link is damaged")}</span></div>}
+        {shared && look && (
+          <LikeFriend who={{ id: shared.u, name: shared.by }} given={{
+            look: { assets: shared.a.map(([id]) => ({ id })), bodyColors: shared.b, scales: shared.s, avatarType: shared.t },
+            worn: shared.a.map(([id, typeId, name]) => ({ id, typeId, name: name || `#${id}`, icon: "" })),
+          }} look={look} worn={worn} onWear={(l, w, what) => void apply(l, w, what)} />
+        )}
         {open.forGame && wardrobe && (
           <div className="av__banner pop">
             <Icon name="games" size={18} />
@@ -309,9 +339,9 @@ function Editor({ open }: { open: NonNullable<ReturnType<typeof useStore>["avata
   );
 }
 
-function Stage({ image, drawing, rolling, look, onUndo, undoCount, onShuffle, onSave, onType }: {
+function Stage({ image, drawing, rolling, look, onUndo, undoCount, onShuffle, onSave, onShare, onType }: {
   image: string; drawing: boolean; rolling: boolean; look: Look | null;
-  onUndo: (() => void) | null; undoCount: number; onShuffle: () => void; onSave: () => void; onType: (t: string) => void;
+  onUndo: (() => void) | null; undoCount: number; onShuffle: () => void; onSave: () => void; onShare: () => void; onType: (t: string) => void;
 }) {
   const { L } = useStore();
   // the new picture fades in over the old one
@@ -338,6 +368,9 @@ function Stage({ image, drawing, rolling, look, onUndo, undoCount, onShuffle, on
         </button>
         <button className={`btn btn--ghost av__dice ${rolling ? "av__dice--roll" : ""}`} onClick={onShuffle} title={L("Случайный образ из инвентаря", "A random look from the inventory")}>
           <Icon name="dice" size={16} /> {L("Случайно", "Random")}
+        </button>
+        <button className="btn btn--ghost btn--icon" disabled={!look} onClick={onShare} title={L("Скопировать ссылку на образ", "Copy a link to the look")} aria-label={L("Поделиться образом", "Share the look")}>
+          <Icon name="link" size={16} />
         </button>
       </div>
       <button className="btn av__save" onClick={onSave}><Icon name="star" size={16} /> {L("Сохранить образ", "Save look")}</button>
@@ -536,20 +569,26 @@ function Looks({ wardrobe, forGame, onWear, onSave, onDelete, onBind, onRoblox }
 }
 
 /** "Dress like a friend": their body (free to copy) and those of their items you own. */
-function LikeFriend({ who, look, worn, onWear }: {
-  who: { id: number; name: string }; look: Look; worn: Worn[];
+function LikeFriend({ who, given, look, worn, onWear }: {
+  who: { id: number; name: string };
+  /** a look from a shared link instead of the user's current one */
+  given?: { look: Look; worn: Worn[] };
+  look: Look; worn: Worn[];
   onWear: (l: Look, w: Worn[], what: Partial<Record<"assets" | "body" | "scales" | "type", boolean>>) => void;
 }) {
   const { L, fail, openMenu, toast, remember } = useStore();
   const wishes = useWishes();
-  const [their, setTheir] = useState<{ look: Look; worn: Worn[] } | null>(null);
+  const [their, setTheir] = useState<{ look: Look; worn: Worn[] } | null>(given ?? null);
   const [owned, setOwned] = useState<Set<number> | null>(null);
+  const givenKey = given ? given.worn.map((w) => w.id).join(",") : "";
   useEffect(() => {
-    api.avatarOfUser(who.id).then((t) => {
+    const got = given ? Promise.resolve(given) : api.avatarOfUser(who.id);
+    got.then((t) => {
       setTheir(t);
       return api.avatarOwned(t.worn.map((w) => w.id)).then((o) => setOwned(new Set(o)));
     }).catch(fail);
-  }, [who.id, fail]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [who.id, givenKey, fail]);
   if (!their) return <div className="av__banner pop"><span className="loading"><span /><span /><span /></span></div>;
   const mine = their.worn.filter((w) => owned?.has(w.id));
   const missing = their.worn.filter((w) => owned && !owned.has(w.id));
@@ -560,12 +599,22 @@ function LikeFriend({ who, look, worn, onWear }: {
     const w = [...keep, ...mine];
     onWear({ ...look, assets: w.map((x) => ({ id: x.id })) }, w, { assets: true });
   };
+  // the shared look as far as the inventory allows: its body and rig with the owned items
+  const tryAll = () => {
+    const kinds = new Set(mine.map((m) => m.typeId));
+    const keep = worn.filter((w) => !kinds.has(w.typeId));
+    const w = [...keep, ...mine];
+    onWear({ assets: w.map((x) => ({ id: x.id })), bodyColors: their.look.bodyColors ?? look.bodyColors, scales: their.look.scales ?? look.scales, avatarType: their.look.avatarType || look.avatarType }, w, { assets: true, body: !!their.look.bodyColors, scales: !!their.look.scales, type: true });
+  };
   const copyBody = () => onWear({ ...look, bodyColors: their.look.bodyColors, scales: their.look.scales, avatarType: their.look.avatarType }, worn, { assets: true, body: true, scales: true, type: true });
   return (
     <div className="av__banner av__like pop">
       <div className="av__likeTop">
         <Icon name="users" size={18} />
-        <span className="grow strong">{L(`Образ ${who.name}`, `${who.name}'s look`)}</span>
+        <span className="grow strong">{given
+          ? (who.name ? L(`Образ по ссылке · ${who.name}`, `Shared look · ${who.name}`) : L("Образ по ссылке", "A shared look"))
+          : L(`Образ ${who.name}`, `${who.name}'s look`)}</span>
+        {given && owned && mine.length > 0 && <button className="btn btn--small" onClick={tryAll}>{L("Примерить всё", "Try it all on")}</button>}
         <button className="btn btn--small" onClick={copyBody}>{L("Скопировать тело", "Copy body")}</button>
         <button className="btn btn--small" disabled={!owned || mine.length === 0} onClick={wearItems}>
           {owned ? L(`Надеть мои (${mine.length} из ${their.worn.length})`, `Wear mine (${mine.length} of ${their.worn.length})`) : L("Проверяю вещи…", "Checking items…")}

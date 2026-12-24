@@ -46,6 +46,18 @@ pub struct Note {
     pub crash: Option<CrashNote>,
     /// a favourite game got an update
     pub game: Option<GameNote>,
+    /// new mods in the site's catalog (only kept in the bell, no pop-up)
+    pub mods: Option<ModsNote>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ModsNote {
+    /// the first new mod, to open in the catalog
+    pub id: String,
+    pub names: Vec<String>,
+    pub count: usize,
+    pub icon: String,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -212,7 +224,7 @@ pub fn start(app: &AppHandle) {
                             if !own {
                                 crate::hooks::friend_playing(&f);
                             }
-                            let n = Note { friend: Some(f), text: None, joinable, own, update: None, wish: None, crash: None, game: None };
+                            let n = Note { friend: Some(f), text: None, joinable, own, update: None, wish: None, crash: None, game: None, mods: None };
                             remember(&app, &n);
                             fresh.push(n);
                         }
@@ -235,13 +247,13 @@ pub fn start(app: &AppHandle) {
 
 /// A short message in the pop-up corner (hotkey feedback). Call off the main thread.
 pub fn info(app: &AppHandle, text: String) {
-    app.state::<NotifyHub>().push(Note { friend: None, text: Some(text), joinable: false, own: false, update: None, wish: None, crash: None, game: None });
+    app.state::<NotifyHub>().push(Note { friend: None, text: Some(text), joinable: false, own: false, update: None, wish: None, crash: None, game: None, mods: None });
     show(app);
 }
 
 /// A wishlist item went on sale / got cheaper (from the wishlist check, off the main thread).
 pub fn wish(app: &AppHandle, text: String, icon: String, url: String) {
-    let n = Note { friend: None, text: None, joinable: false, own: false, update: None, wish: Some(WishNote { text, icon, url }), crash: None, game: None };
+    let n = Note { friend: None, text: None, joinable: false, own: false, update: None, wish: Some(WishNote { text, icon, url }), crash: None, game: None, mods: None };
     remember(app, &n);
     app.state::<NotifyHub>().push(n);
     show(app);
@@ -249,7 +261,7 @@ pub fn wish(app: &AppHandle, text: String, icon: String, url: String) {
 
 /// "A new AniBlox is out" pop-up (from the start-up check, off the main thread).
 pub fn update_available(app: &AppHandle, u: crate::system::AppUpdate) {
-    let n = Note { friend: None, text: None, joinable: false, own: false, update: Some(u), wish: None, crash: None, game: None };
+    let n = Note { friend: None, text: None, joinable: false, own: false, update: Some(u), wish: None, crash: None, game: None, mods: None };
     remember(app, &n);
     app.state::<NotifyHub>().push(n);
     show(app);
@@ -257,12 +269,18 @@ pub fn update_available(app: &AppHandle, u: crate::system::AppUpdate) {
 
 /// A favourite game was updated (from the game update check, off the main thread).
 pub fn game_updated(app: &AppHandle, g: GameNote) {
-    let n = Note { friend: None, text: None, joinable: false, own: false, update: None, wish: None, crash: None, game: Some(g) };
+    let n = Note { friend: None, text: None, joinable: false, own: false, update: None, wish: None, crash: None, game: Some(g), mods: None };
     remember(app, &n);
     if app.state::<SettingsStore>().get().notify.game_updates {
         app.state::<NotifyHub>().push(n);
         show(app);
     }
+}
+
+/// New mods in the catalog: a quiet line in the bell, no pop-up.
+pub fn new_mods(app: &AppHandle, m: ModsNote) {
+    let n = Note { friend: None, text: None, joinable: false, own: false, update: None, wish: None, crash: None, game: None, mods: Some(m) };
+    remember(app, &n);
 }
 
 /// Roblox ended with an error (from the launch watcher, off the main thread): "rejoin" pop-up.
@@ -280,7 +298,7 @@ pub fn crash(app: &AppHandle, code: u32) {
             _ => (0, String::new(), String::new(), String::new()),
         }
     };
-    let n = Note { friend: None, text: None, joinable: false, own: false, update: None, wish: None, crash: Some(CrashNote { place_id, job_id, name, icon, code: format!("{code:#x}") }), game: None };
+    let n = Note { friend: None, text: None, joinable: false, own: false, update: None, wish: None, crash: Some(CrashNote { place_id, job_id, name, icon, code: format!("{code:#x}") }), game: None, mods: None };
     remember(app, &n);
     app.state::<NotifyHub>().push(n);
     show(app);
@@ -391,6 +409,7 @@ pub async fn notify_test(app: AppHandle) -> Res<()> {
         wish: None,
         crash: None,
         game: None,
+        mods: None,
     });
     show(&app);
     Ok(())

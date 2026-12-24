@@ -134,6 +134,7 @@ pub fn run() {
             hooks::start(app.handle());
             wishlist::start(app.handle());
             gameupdates::start(app.handle());
+            catalog::watch(app.handle());
             jumplist::refresh(app.handle());
             shots::start(app.handle());
             studio::start(app.handle());
