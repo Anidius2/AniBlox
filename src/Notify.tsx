@@ -83,17 +83,21 @@ export function Notify() {
   }
   if (note.crash) {
     const c = note.crash;
-    const rejoin = () => { if (c.placeId) void api.notifyJoin(c.placeId, c.jobId).catch(() => {}); dismiss(); };
+    const log = () => { void api.openFolder("logs").catch(() => {}); dismiss(); };
+    // in a game: the card rejoins it; outside a game it opens the log
+    const rejoin = () => { if (c.placeId) void api.notifyJoin(c.placeId, c.jobId).catch(() => {}); else void api.openFolder("logs").catch(() => {}); dismiss(); };
     return (
       <div className={`note note--click note--crash ${leaving ? "note--out" : ""}`} key={c.code + c.placeId} onMouseEnter={() => (hover.current = true)} onMouseLeave={() => (hover.current = false)} onClick={rejoin}>
         <div className="note__avatar note__avatar--item">{c.icon ? <img src={c.icon} alt="" /> : <Icon name="games" size={26} />}<span className="note__heart note__heart--crash"><Icon name="close" size={11} /></span></div>
         <div className="note__body">
           <span className="note__title">{L("Roblox вылетел", "Roblox crashed")}</span>
-          <span className="note__text ellipsis">{c.name || L("Без игры", "Not in a game")}</span>
-          <div className="note__btns">
-            {c.placeId > 0 && <button className="btn btn--small" onClick={(e) => { e.stopPropagation(); rejoin(); }}>{L("Перезайти", "Rejoin")}</button>}
-            <button className="btn btn--ghost btn--small" onClick={(e) => { e.stopPropagation(); void api.openFolder("logs").catch(() => {}); }}>{L("Лог", "Log")}</button>
-          </div>
+          {c.placeId > 0 ? <span className="note__text ellipsis">{c.name}</span> : <span className="note__hint">{L("Открыть лог", "Open the log")}</span>}
+          {c.placeId > 0 && (
+            <div className="note__btns">
+              <button className="btn btn--small" onClick={(e) => { e.stopPropagation(); rejoin(); }}>{L("Перезайти", "Rejoin")}</button>
+              <button className="btn btn--ghost btn--small" onClick={(e) => { e.stopPropagation(); log(); }}>{L("Лог", "Log")}</button>
+            </div>
+          )}
         </div>
         <button className="note__x" aria-label={L("Закрыть", "Close")} onClick={(e) => { e.stopPropagation(); dismiss(); }}><Icon name="close" size={14} /></button>
         <span className="note__bar" style={{ animationDuration: `${UPDATE_MS}ms` }} />
