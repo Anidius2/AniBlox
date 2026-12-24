@@ -217,8 +217,33 @@ fn uses_site(repo: &str) -> bool {
     repo.eq_ignore_ascii_case(UPDATE_REPO)
 }
 
+/// Release notes in the app's language: a release body may carry Russian notes after a
+/// `<!-- ru -->` line (the site also serves them separately as `notesRu`).
+pub fn notes_in(text: &str, ru: bool) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let mark = lines.iter().position(|l| {
+        let l = l.trim().to_ascii_lowercase().replace(' ', "");
+        l == "<!--ru-->"
+    });
+    match mark {
+        Some(i) if ru => lines[i + 1..].join("\n").trim().to_string(),
+        Some(i) => lines[..i].join("\n").trim().to_string(),
+        None => text.to_string(),
+    }
+}
+
+/// The site's notes: the Russian ones when the app is in Russian and they exist.
+fn site_notes(v: &serde_json::Value, ru: bool) -> String {
+    let ru_notes = v["notesRu"].as_str().unwrap_or("").trim();
+    if ru && !ru_notes.is_empty() {
+        ru_notes.to_string()
+    } else {
+        v["notes"].as_str().unwrap_or("").to_string()
+    }
+}
+
 /// The newest release according to the site: (version, notes, [installer for this PC], page).
-async fn latest_site() -> Res<Option<Release>> {
+async fn latest_site(ru: bool) -> Res<Option<Release>> {
     let v: serde_json::Value = deploy::http()
         .get(format!("{SITE}/api/latest"))
         .timeout(std::time::Duration::from_secs(10))
@@ -234,7 +259,7 @@ async fn latest_site() -> Res<Option<Release>> {
     let mine = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
     let url = v[mine].as_str().or_else(|| v["x64"].as_str()).unwrap_or("").to_string();
     let page = v["page"].as_str().unwrap_or(SITE).to_string();
-    Ok(Some((version.trim_start_matches('v').to_string(), v["notes"].as_str().unwrap_or("").into(), vec![url].into_iter().filter(|u| !u.is_empty()).collect(), page)))
+    Ok(Some((version.trim_start_matches('v').to_string(), site_notes(&v, ru), vec![url].into_iter().filter(|u| !u.is_empty()).collect(), page)))
 }
 
 fn repo(store: &SettingsStore) -> Option<String> {
@@ -271,7 +296,8 @@ pub async fn check_app_update(store: tauri::State<'_, SettingsStore>) -> Res<Opt
         return Ok(None);
     }
     // the site first; if it's down, GitHub's API, then GitHub's pages
-    let site = if uses_site(&repo) { latest_site().await.ok().flatten() } else { None };
+    let ru = store.get().is_ru();
+    let site = if uses_site(&repo) { latest_site(ru).await.ok().flatten() } else { None };
     let (version, notes, urls, page) = match site {
         Some(r) => r,
         None => match latest_api(&repo).await {
@@ -287,6 +313,7 @@ pub async fn check_app_update(store: tauri::State<'_, SettingsStore>) -> Res<Opt
     if version.is_empty() || !newer(&version, env!("CARGO_PKG_VERSION")) {
         return Ok(None);
     }
+    let notes = notes_in(&notes, ru);
     let u = AppUpdate { version, notes: notes.chars().take(4000).collect(), url: pick_installer(&urls).unwrap_or_default(), page };
     remember_update(Some(u.clone()));
     Ok(Some(u))
@@ -298,6 +325,7 @@ type Release = (String, String, Vec<String>, String);
 #[tauri::command]
 pub async fn release_notes(store: tauri::State<'_, SettingsStore>, version: String) -> Res<Option<String>> {
     let Some(repo) = repo(&store) else { return Ok(None) };
+    let ru = store.get().is_ru();
     let tag = format!("v{}", version.trim_start_matches('v'));
     if uses_site(&repo) {
         let site = deploy::http().get(format!("{SITE}/api/releases")).timeout(std::time::Duration::from_secs(10)).send().await;
@@ -306,7 +334,7 @@ pub async fn release_notes(store: tauri::State<'_, SettingsStore>, version: Stri
                 if let Some(arr) = list.as_array() {
                     let want = tag.trim_start_matches('v');
                     if let Some(r) = arr.iter().find(|r| r["version"].as_str() == Some(want)) {
-                        return Ok(r["notes"].as_str().map(String::from));
+                        return Ok(Some(site_notes(r, ru)));
                     }
                 }
             }
@@ -321,7 +349,7 @@ pub async fn release_notes(store: tauri::State<'_, SettingsStore>, version: Stri
     if let Ok(r) = api {
         if r.status().is_success() {
             if let Ok(v) = r.json::<serde_json::Value>().await {
-                return Ok(v["body"].as_str().map(String::from));
+                return Ok(v["body"].as_str().map(|b| notes_in(b, ru)));
             }
         } else if r.status() == reqwest::StatusCode::NOT_FOUND {
             return Ok(None);
@@ -340,7 +368,7 @@ pub async fn release_notes(store: tauri::State<'_, SettingsStore>, version: Stri
     let entry = feed.split("<entry>").skip(1).find(|e| e.contains(&format!("/releases/tag/{tag}\"")) || e.contains(&format!("/releases/tag/{tag}<")));
     let Some(entry) = entry else { return Ok(None) };
     let content = regex::Regex::new(r"(?s)<content[^>]*>(.*?)</content>").unwrap().captures(entry).map(|c| c[1].to_string()).unwrap_or_default();
-    Ok(Some(html_to_markdown(&unescape(&content))))
+    Ok(Some(notes_in(&html_to_markdown(&unescape(&content)), ru)))
 }
 
 async fn latest_api(repo: &str) -> Res<Option<Release>> {
@@ -640,6 +668,9 @@ mod installer_tests {
         let new = vec!["https://x/AniBlox_0.1.4_x64-setup.exe".to_string(), "https://x/AniBlox_0.1.4_x64-update.exe".to_string()];
         assert_eq!(super::update_installers(new), vec!["https://x/AniBlox_0.1.4_x64-update.exe".to_string()]);
         let old = vec!["https://x/AniBlox_0.1.3_x64-setup.exe".to_string(), "https://x/notes.txt".to_string()];
+        assert_eq!(super::notes_in("A\n<!-- ru -->\nБ", true), "Б");
+        assert_eq!(super::notes_in("A\n<!-- ru -->\nБ", false), "A");
+        assert_eq!(super::notes_in("A", true), "A");
         assert_eq!(super::update_installers(old), vec!["https://x/AniBlox_0.1.3_x64-setup.exe".to_string()]);
     }
 }
