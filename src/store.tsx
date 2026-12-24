@@ -63,6 +63,9 @@ interface Store {
   /** place opened in the Games tab (server list), null = list of games */
   openGame: number | null;
   showGame: (placeId: number | null) => void;
+  /** a catalog mod the AniBlox site asked to show (aniblox://mod/<id>) */
+  focusMod: string | null;
+  setFocusMod: (id: string | null) => void;
   account: Account | null;
   setAccount: (a: Account | null) => void;
   menu: { x: number; y: number; items: MenuItem[] } | null;
@@ -162,6 +165,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [page, setPage] = useState<Page>(savedPage);
   const [prevPage, setPrevPage] = useState<Page>("home");
   const [openGame, setOpenGame] = useState<number | null>(null);
+  const [focusMod, setFocusMod] = useState<string | null>(null);
   const [account, setAccount] = useState<Account | null>(null);
   const [menu, setMenu] = useState<Store["menu"]>(null);
   const [appUpdate, setAppUpdate] = useState<AppUpdate | null>(null);
@@ -242,6 +246,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const offAcc = listen<Account | null>("account", (e) => setAccount(e.payload));
     // the tray can switch the mode too
     const offMode = listen("mode", () => void api.getSettings().then(setSettings).catch(() => {}));
+    // a mod from the site's catalog: the Mods page with that mod in view
+    const showMod = (id: string | null) => {
+      if (!id) return;
+      setFocusMod(id);
+      go("mods");
+    };
+    void api.modsCatalogPending().then(showMod).catch(() => {});
+    const offMod = listen<string>("open-mod", () => void api.modsCatalogPending().then(showMod).catch(() => {}));
     void refreshStatus();
     const off = listen<LaunchState>("launch", (e) => {
       setLaunch(e.payload);
@@ -256,10 +268,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       void off.then((f) => f());
       void offAcc.then((f) => f());
       void offMode.then((f) => f());
+      void offMod.then((f) => f());
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onShow);
     };
-  }, [fail, refreshStatus, refreshImages]);
+  }, [fail, refreshStatus, refreshImages, go]);
 
   // a new AniBlox on GitHub? AniBlox itself checks a few seconds after start; the window asks
   // what it found (now and then, since the check may finish after the window opened)
@@ -458,7 +471,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [lang, update]);
 
   const value: Store = {
-    settings, lang, t, L, update, status, refreshStatus, launch, page, prevPage, go, openGame, showGame, account, setAccount,
+    settings, lang, t, L, update, status, refreshStatus, launch, page, prevPage, go, openGame, showGame, focusMod, setFocusMod, account, setAccount,
     remember, menu, openMenu, closeMenu, isFavorite, toggleFavorite, appUpdate, heroImage, splashImage, refreshImages,
     toasts, toast, fail, confirm, confirmReq, closeConfirm, mode, switchMode, studioInstall, setStudioInstall, people, openPeople, closePeople, avatar, openAvatar, closeAvatar,
   };

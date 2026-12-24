@@ -1,11 +1,14 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type CatalogMod, type ModSettings } from "../api";
 import { Icon } from "./Icon";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { useStore } from "../store";
 
 /** Mods from the AniBlox site: installed in one click, on or off per mod set, without a browser. */
 export function ModCatalog({ m, set }: { m: ModSettings; set: (patch: Partial<ModSettings>) => void }) {
-  const { L, fail, update, toast, openMenu } = useStore();
+  const { L, fail, update, toast, openMenu, focusMod, setFocusMod } = useStore();
+  const box = useRef<HTMLElement>(null);
+  const [glow, setGlow] = useState<string | null>(null);
   const [list, setList] = useState<CatalogMod[] | null>(null);
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -18,6 +21,24 @@ export function ModCatalog({ m, set }: { m: ModSettings; set: (patch: Partial<Mo
     api.modsCatalog().then(setList).catch(() => setError(true));
   };
   useEffect(load, []);
+
+  // a mod opened from the site: everything shown, the card scrolled to and lit up
+  useEffect(() => {
+    if (!focusMod || !list) return;
+    setFocusMod(null);
+    if (!list.some((x) => x.id === focusMod)) {
+      toast(L("Мода нет в каталоге", "The mod is not in the catalog"), "error");
+      return;
+    }
+    setQuery("");
+    setAll(true);
+    setGlow(focusMod);
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      box.current?.querySelector(`[data-mod="${CSS.escape(focusMod)}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }));
+    const t = setTimeout(() => setGlow(null), 2600);
+    return () => clearTimeout(t);
+  }, [focusMod, list, setFocusMod, toast, L]);
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -60,15 +81,20 @@ export function ModCatalog({ m, set }: { m: ModSettings; set: (patch: Partial<Mo
   };
 
   const menu = (e: React.MouseEvent, x: CatalogMod) => {
-    if (!x.installed) return;
-    openMenu(e, [{ label: L("Удалить файлы мода", "Delete the mod's files"), icon: "trash", danger: true, onClick: () => void remove(x) }]);
+    const link = `https://aniblox.pages.dev/mods/#${encodeURIComponent(x.id)}`;
+    openMenu(e, [
+      { label: L("Скопировать ссылку на мод", "Copy the mod's link"), icon: "link", onClick: () => void navigator.clipboard.writeText(link).then(() => toast(L("Ссылка скопирована", "Link copied"), "ok")) },
+      ...(x.installed ? [{ label: L("Удалить файлы мода", "Delete the mod's files"), icon: "trash", danger: true, onClick: () => void remove(x) }] : []),
+    ]);
   };
 
   return (
-    <section className="mod mod--wide">
+    <section className="mod mod--wide" ref={box}>
       <div className="mod__icon"><Icon name="download" size={22} /></div>
       <div className="tile__head">
         <h2 className="mod__title">{L("Каталог модов", "Mod catalog")}</h2>
+        <button className="linkbtn cat__site" onClick={() => void openUrl("https://aniblox.pages.dev/mods/").catch(() => {})}><Icon name="external" size={13} /> aniblox.pages.dev/mods</button>
+        <span className="grow" />
         {list && list.length > 6 && (
           <input className="input cat__search" value={query} placeholder={L("Поиск", "Search")} onChange={(e) => setQuery(e.target.value)} />
         )}
@@ -92,7 +118,7 @@ export function ModCatalog({ m, set }: { m: ModSettings; set: (patch: Partial<Mo
             const on = x.installed && m.catalog.includes(x.id);
             const wide = open === x.id;
             return (
-              <article key={x.id} className={`catc ${on ? "catc--on" : ""}`} style={{ animationDelay: `${Math.min(i, 12) * 35}ms` }} onContextMenu={(e) => menu(e, x)}>
+              <article key={x.id} data-mod={x.id} className={`catc ${on ? "catc--on" : ""} ${glow === x.id ? "catc--glow" : ""}`} style={{ animationDelay: `${Math.min(i, 12) * 35}ms` }} onContextMenu={(e) => menu(e, x)}>
                 <button className="catc__img" onClick={() => setOpen(wide ? null : x.id)} aria-label={x.name}>
                   {x.thumbnail ? <img src={x.thumbnail} alt="" loading="lazy" onError={(e) => (e.currentTarget.style.visibility = "hidden")} /> : <Icon name="mods" size={28} />}
                   {on && <span className="catc__on"><Icon name="check" size={13} /></span>}

@@ -273,6 +273,7 @@ fn give_back(exe: &Path) {
     if points_here(&me) {
         let _ = crate::protocol::unregister();
     }
+    crate::protocol::unregister_own();
     let _ = crate::shortcuts::give_back_from(&me);
 }
 

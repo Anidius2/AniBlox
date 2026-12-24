@@ -73,6 +73,8 @@ pub fn run() {
     let app = tauri::Builder::default()
         // a second start goes to the running AniBlox: a link starts a launch, otherwise the window opens
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| match link_arg(args.clone()) {
+            // aniblox://mod/<id> from the site's catalog
+            None if catalog::link_mod(args.clone()).is_some() => catalog::show(app, catalog::link_mod(args).unwrap_or_default()),
             Some(link) => launch::start(app, Some(link), true),
             // the Roblox shortcut, while AniBlox is already running
             None if args.iter().any(|a| a == "--roblox") => launch::start(app, None, true),
@@ -111,12 +113,16 @@ pub fn run() {
             if handle_links && crate::util::real_install() {
                 let _ = protocol::register();
             }
+            if crate::util::real_install() {
+                let _ = protocol::register_own();
+            }
             protocol::guard(app.handle());
             if let Err(e) = tray::create(app.handle()) {
                 crate::util::log(format!("{e}"));
             }
             match link_arg(std::env::args()) {
                 Some(link) => launch::start(app.handle(), Some(link), true),
+                None if catalog::link_mod(std::env::args()).is_some() => catalog::show(app.handle(), catalog::link_mod(std::env::args()).unwrap_or_default()),
                 // the Roblox shortcut: straight to Roblox, the launcher window stays closed
                 None if std::env::args().any(|a| a == "--roblox") => launch::start(app.handle(), None, true),
                 // started with Windows: stay in the tray
@@ -164,6 +170,7 @@ pub fn run() {
             catalog::mods_catalog,
             catalog::mods_catalog_install,
             catalog::mods_catalog_remove,
+            catalog::mods_catalog_pending,
             tray::tray_menu_ready,
             tray::tray_menu_place,
             tray::tray_menu_hide,

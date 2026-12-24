@@ -458,6 +458,7 @@ export const api = {
   modsCatalog: () => invoke<CatalogMod[]>("mods_catalog"),
   modsCatalogInstall: (id: string, url: string) => invoke<ModSettings>("mods_catalog_install", { id, url }),
   modsCatalogRemove: (id: string) => invoke<ModSettings>("mods_catalog_remove", { id }),
+  modsCatalogPending: () => invoke<string | null>("mods_catalog_pending"),
   modSets: () => invoke<ModSets>("modsets_get"),
   modSetSwitch: (id: string) => invoke<ModSetsView>("modsets_switch", { id }),
   modSetCreate: (name: string, copy: boolean) => invoke<ModSetsView>("modsets_create", { name, copy }),

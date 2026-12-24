@@ -30,6 +30,24 @@ mod imp {
         Ok(())
     }
 
+    /// aniblox:// — links from the AniBlox site (the mod catalog); always AniBlox's own.
+    pub fn register_own() -> Res<()> {
+        let me = exe()?;
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let (key, _) = hkcu.create_subkey(r"Software\Classes\aniblox").ctx("Реестр")?;
+        key.set_value("", &"URL: AniBlox Protocol").ctx("Реестр")?;
+        key.set_value("URL Protocol", &"").ctx("Реестр")?;
+        let (icon, _) = key.create_subkey("DefaultIcon").ctx("Реестр")?;
+        icon.set_value("", &format!("\"{me}\",0")).ctx("Реестр")?;
+        let (cmd, _) = key.create_subkey(r"shell\open\command").ctx("Реестр")?;
+        cmd.set_value("", &format!("\"{me}\" \"%1\"")).ctx("Реестр")?;
+        Ok(())
+    }
+
+    pub fn unregister_own() {
+        let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(r"Software\Classes\aniblox");
+    }
+
     pub fn register() -> Res<()> {
         let me = exe()?;
         for s in SCHEMES {
@@ -80,6 +98,10 @@ mod imp {
 #[cfg(not(windows))]
 mod imp {
     use crate::util::Res;
+    pub fn register_own() -> Res<()> {
+        Ok(())
+    }
+    pub fn unregister_own() {}
     pub fn register() -> Res<()> {
         Ok(())
     }
@@ -91,7 +113,7 @@ mod imp {
     }
 }
 
-pub use imp::{is_registered, register, unregister};
+pub use imp::{is_registered, register, register_own, unregister, unregister_own};
 
 /// Is this command-line argument a Roblox launch link?
 pub fn is_link(arg: &str) -> bool {

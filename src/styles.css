@@ -1652,3 +1652,6 @@ input[type="number"] { -moz-appearance: textfield; }
 .catc--ghost { animation: none; }
 .catc--ghost .catc__img { cursor: default; }
 .catc--ghost .shimmer { margin: 12px; }
+.cat__site { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; margin-left: 12px; }
+.catc--glow { border-color: var(--accent); animation: catGlow 1.3s ease-in-out 2; }
+@keyframes catGlow { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 40%, transparent), 0 12px 32px -10px var(--accent); transform: translateY(-4px); } }

@@ -144,3 +144,28 @@ pub fn mods_catalog_remove(store: tauri::State<'_, SettingsStore>, id: String) -
     let _ = std::fs::remove_dir_all(folder(&id));
     Ok(out)
 }
+
+/// A mod the AniBlox site asked to show (aniblox://mod/<id>), until the launcher window takes it.
+static PENDING: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// `aniblox://mod/kliko/pink-sky` among the command-line arguments → "kliko/pink-sky".
+pub fn link_mod<I: IntoIterator<Item = String>>(args: I) -> Option<String> {
+    let arg = args.into_iter().skip(1).find(|a| a.to_ascii_lowercase().starts_with("aniblox://"))?;
+    let rest = arg["aniblox://".len()..].trim_end_matches('/');
+    let id = rest.strip_prefix("mod/")?.replace("%2F", "/").replace("%2f", "/");
+    let ok = !id.is_empty() && id.len() <= 120 && id.chars().all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c)) && !id.contains("..");
+    ok.then_some(id)
+}
+
+/// Opens the launcher on the catalog with that mod in view (nothing is installed without a click).
+pub fn show(app: &tauri::AppHandle, id: String) {
+    use tauri::Emitter;
+    *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(id.clone());
+    crate::ui::open_main(app);
+    let _ = app.emit("open-mod", id);
+}
+
+#[tauri::command]
+pub fn mods_catalog_pending() -> Option<String> {
+    PENDING.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
