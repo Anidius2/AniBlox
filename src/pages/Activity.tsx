@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { api, hopServer, type HistoryEntry, type Session } from "../api";
+import { api, hopServer, inviteLink, type HistoryEntry, type Session } from "../api";
 import { Icon } from "../components/Icon";
 import { useStore } from "../store";
 import { Gallery } from "./Gallery";
@@ -53,8 +53,8 @@ export function Activity() {
 
   const copyInvite = async (h: { placeId: number; jobId: string }) => {
     try {
-      await navigator.clipboard.writeText(`https://www.roblox.com/games/start?placeId=${h.placeId}&gameInstanceId=${h.jobId}`);
-      toast(L("Ссылка на сервер скопирована", "Server link copied"), "ok");
+      await navigator.clipboard.writeText(inviteLink(h.placeId, h.jobId));
+      toast(L("Приглашение скопировано", "Invite copied"), "ok");
     } catch (e) {
       fail(e);
     }
@@ -93,7 +93,7 @@ export function Activity() {
                     <button className="btn" onClick={() => void hopServer(session.placeId, session.jobId).catch(fail)}><Icon name="shuffle" size={15} /> {L("Другой сервер", "Other server")}</button>
                   )}
                   {session.jobId && !session.privateServer && (
-                    <button className="btn btn--ghost" onClick={() => void copyInvite(session)}><Icon name="link" size={15} /> {L("Ссылка на сервер", "Server link")}</button>
+                    <button className="btn btn--ghost" onClick={() => void copyInvite(session)}><Icon name="link" size={15} /> {L("Пригласить", "Invite")}</button>
                   )}
                 </div>
               </div>

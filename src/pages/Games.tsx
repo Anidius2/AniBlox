@@ -4,7 +4,7 @@ import { grab, useDragState, useDropTarget } from "../drag";
 import { toggleSelect, useSelection } from "../selection";
 import { addedGames, addGame, folders, merge, pinnedAt, pinToHome, removeAdded, removeFromFolder, unpin } from "../library";
 import { FolderCard } from "./Folders";
-import { api, gameUrl, hopServer, playRandom, serverLink, type FavGame, type FriendInGame, type GameInfo, type HistoryEntry, type SearchHit, type Server, type ServerPlace, type Settings } from "../api";
+import { api, gameUrl, hopServer, playRandom, serverLink, type FavGame, type FriendInGame, type GameInfo, type HistoryEntry, type SearchHit, type Server, type ServerAge, type ServerPlace, type Settings } from "../api";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { watchInDiscord, unwatchInDiscord, useWatched, isWatchedGame } from "./DiscordHooks";
 import { Icon } from "../components/Icon";
@@ -352,8 +352,17 @@ export function Games() {
   );
 }
 
-function ServerRow({ s, i, p, onVisible, onJoin }: {
-  s: Server; i: number; p: ServerPlace | "…" | "?" | undefined; onVisible: () => void; onJoin: () => void;
+/** "12 мин", "3 ч", "2 д" since the server started. */
+function uptime(iso: string, ru: boolean) {
+  const min = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
+  if (min < 60) return `${min} ${ru ? "мин" : "min"}`;
+  const h = Math.floor(min / 60);
+  if (h < 48) return `${h} ${ru ? "ч" : "h"}`;
+  return `${Math.floor(h / 24)} ${ru ? "д" : "d"}`;
+}
+
+function ServerRow({ s, i, p, age, latest, onVisible, onJoin }: {
+  s: Server; i: number; p: ServerPlace | "…" | "?" | undefined; age?: ServerAge; latest: number; onVisible: () => void; onJoin: () => void;
 }) {
   const { L, lang, account } = useStore();
   const ref = useRef<HTMLDivElement | null>(null);
@@ -378,6 +387,10 @@ function ServerRow({ s, i, p, onVisible, onJoin }: {
         <span className="srv__bar"><i style={{ width: `${Math.round(fill * 100)}%` }} /></span>
       </div>
       <span className="srv__stat" title="FPS"><Icon name="gauge" size={14} /> {Math.round(s.fps)}</span>
+      <span className={`srv__stat srv__age ${age && latest > age.version ? "srv__age--old" : ""}`}
+        title={age ? (latest > age.version ? L(`Работает ${uptime(age.firstSeen, true)} · старая версия игры`, `Up ${uptime(age.firstSeen, false)} · old game version`) : L(`Работает ${uptime(age.firstSeen, true)}`, `Up ${uptime(age.firstSeen, false)}`)) : L("Время работы неизвестно", "Uptime unknown")}>
+        <Icon name="clock" size={14} /> {age ? uptime(age.firstSeen, lang === "ru") : "—"}
+      </span>
       <span className={`srv__stat ${known && p.ping > 0 ? pingClass(p.ping) : ""}`}
         title={known && p.ping > 0 ? (p.measured ? L("Пинг до сервера", "Ping to the server") : L("Примерно, по расстоянию до сервера", "Estimated from the distance")) : account ? "" : L("Пинг — после входа", "Ping — after sign-in")}>
         <Icon name="wifi" size={14} /> {known && p.ping > 0 ? `${p.measured ? "" : "~"}${p.ping}` : p === "…" ? <span className="dots" /> : "—"}
@@ -468,6 +481,8 @@ function GameView({ placeId, friends, onBack }: { placeId: number; friends: Frie
   const [crowd, setCrowd] = useState<Crowd>(null);
   const [byPing, setByPing] = useState(false);
   const [byFps, setByFps] = useState(false);
+  const [fresh, setFresh] = useState(false);
+  const [ages, setAges] = useState<Record<string, ServerAge>>({});
   const [hideFull, setHideFull] = useState(true);
   const [places, setPlaces] = useState<Record<string, ServerPlace | "…" | "?">>({});
 
@@ -502,6 +517,10 @@ function GameView({ placeId, friends, onBack }: { placeId: number; friends: Frie
         setListFailed(false);
         const page = await api.servers(placeId, order, cursor);
         setServers((s) => (cursor ? [...s, ...page.servers] : page.servers));
+        // uptime and place version: one extra request per 50 servers, quietly skipped if it fails
+        void api.serverAges(placeId, page.servers.map((x) => x.id))
+          .then((list) => setAges((a) => { const n = { ...(cursor ? a : {}) }; for (const x of list) n[x.id] = x; return n; }))
+          .catch(() => {});
         setNext(page.next);
       } catch {
         if (!cursor) setServers([]);
@@ -550,17 +569,20 @@ function GameView({ placeId, friends, onBack }: { placeId: number; friends: Frie
     queue.current = [];
     asked.current = new Set();
     setPlaces({});
+    setAges({});
     if (account) void api.serversWarmup().catch(() => {});
   }, [placeId, account]);
 
+  const latest = useMemo(() => Object.values(ages).reduce((m, a) => Math.max(m, a.version), 0), [ages]);
   const shown = useMemo(() => {
     const list = hideFull ? servers.filter((s) => s.playing < s.maxPlayers) : servers;
     const metrics: Array<(s: Server) => number | null> = [];
+    if (fresh) metrics.push((s) => { const a = ages[s.id]; return a ? Date.now() - Date.parse(a.firstSeen) : null; });
     if (byPing) metrics.push((s) => { const p = places[s.id]; return typeof p === "object" && p.ping > 0 ? p.ping : null; });
     if (byFps) metrics.push((s) => (s.fps > 0 ? -s.fps : null));
     if (crowd && metrics.length) metrics.push((s) => (crowd === "few" ? s.playing : -s.playing));
     return rankBy(list, metrics);
-  }, [servers, hideFull, crowd, byPing, byFps, places]);
+  }, [servers, hideFull, crowd, byPing, byFps, fresh, ages, places]);
 
   const togglePing = () => {
     if (!account) {
@@ -612,6 +634,8 @@ function GameView({ placeId, friends, onBack }: { placeId: number; friends: Frie
           </button>
           <button className={`seg__btn ${byFps ? "seg__btn--on" : ""}`} title={L("Сервер, который меньше всех лагает (FPS самого сервера)", "Least laggy server (the server's own FPS)")}
             onClick={() => setByFps(!byFps)}>{L("Сервер без лагов", "Smooth server")}</button>
+          <button className={`seg__btn ${fresh ? "seg__btn--on" : ""}`} title={L("Недавно запущенные серверы — с последней версией игры", "Recently started servers — on the latest game version")}
+            onClick={() => setFresh(!fresh)}>{L("Свежие", "Fresh")}</button>
           <span className="seg__gap" />
           {([["few", L("Мало людей", "Few players")], ["many", L("Много людей", "Many players")]] as Array<[Crowd, string]>).map(([id, label]) => (
             <button key={id} className={`seg__btn ${crowd === id ? "seg__btn--on" : ""}`} onClick={() => setCrowd(crowd === id ? null : id)}>{label}</button>
@@ -624,7 +648,7 @@ function GameView({ placeId, friends, onBack }: { placeId: number; friends: Frie
 
       <div className="servers">
         {shown.map((s, i) => (
-          <ServerRow key={s.id} s={s} i={i} p={places[s.id]} onVisible={() => request([s.id])} onJoin={() => join(s.id)} />
+          <ServerRow key={s.id} s={s} i={i} p={places[s.id]} age={ages[s.id]} latest={latest} onVisible={() => request([s.id])} onJoin={() => join(s.id)} />
         ))}
         {!loading && listFailed && (
           <p className="empty">

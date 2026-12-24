@@ -14,6 +14,7 @@ mod mods;
 mod modsets;
 mod importer;
 mod gameupdates;
+mod tune;
 mod multi;
 mod notify;
 mod procs;
@@ -213,6 +214,7 @@ pub fn run() {
             auth::refresh_account,
             servers::list_servers,
             servers::server_place,
+            servers::server_ages,
             servers::servers_warmup,
             servers::pick_server,
             people::friends_all,

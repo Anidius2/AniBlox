@@ -31,6 +31,14 @@ pub struct Settings {
     pub import_asked: bool,
     /// several Roblox windows at once (off by default, warned about)
     pub multi_instance: bool,
+    /// lost connection / kicked for being idle → join the same server again
+    pub auto_rejoin: bool,
+    /// Roblox's process priority while it runs: "normal" (left alone), "above", "high"
+    pub roblox_priority: String,
+    /// trim Roblox's memory every N minutes (0 = never)
+    pub trim_memory_min: u32,
+    /// the player's own programs started together with Roblox
+    pub companions: Vec<Companion>,
     pub animations: bool,
     /// frosted glass on menus and windows
     pub glass: bool,
@@ -85,6 +93,10 @@ impl Default for Settings {
             links_asked: false,
             import_asked: false,
             multi_instance: false,
+            auto_rejoin: false,
+            roblox_priority: "normal".into(),
+            trim_memory_min: 0,
+            companions: Vec::new(),
             animations: true,
             glass: true,
             sounds: true,
@@ -172,6 +184,17 @@ impl Default for DiscordSettings {
 }
 
 /// Pop-ups from AniBlox.
+/// A program of the player's, started together with Roblox.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Companion {
+    pub path: String,
+    pub args: String,
+    pub on: bool,
+    /// closed when Roblox closes
+    pub close_with: bool,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase", default)]
 pub struct NotifySettings {

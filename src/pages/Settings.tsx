@@ -5,7 +5,7 @@ import { Icon } from "../components/Icon";
 import { isBusy, phaseText, useStore } from "../store";
 import { themes } from "../themes";
 import { DiscordHooks } from "./DiscordHooks";
-import { Hotkeys, NetCheck, Notifications, Pictures, RobloxGraphics, ThemeEditor, Toggle, Updates } from "./SettingsParts";
+import { Hotkeys, NetCheck, Notifications, Pictures, RobloxExtras, RobloxGraphics, ThemeEditor, Toggle, Updates } from "./SettingsParts";
 import { ImportRow } from "../components/ImportAsk";
 
 export type SettingsTab = "look" | "graphics" | "roblox" | "notify" | "discord" | "keys" | "cache" | "net" | "updates" | "about";
@@ -237,6 +237,8 @@ export function SettingsPage() {
           </div>
           <Toggle on={settings.closeRobloxFully ?? true} label="close-roblox" onChange={(v) => void update({ closeRobloxFully: v })} />
         </div>
+
+        <RobloxExtras />
 
         <div className="setting">
           <div className="setting__text">

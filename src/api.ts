@@ -10,6 +10,13 @@ export interface Settings {
   handleLinks: boolean;
   /** Roblox left in the tray after its window closes is closed for good */
   closeRobloxFully: boolean;
+  /** lost connection / idle kick → join the same server again */
+  autoRejoin: boolean;
+  robloxPriority: "normal" | "above" | "high";
+  /** trim Roblox's memory every N minutes, 0 = off */
+  trimMemoryMin: number;
+  /** the player's programs started together with Roblox */
+  companions: Companion[];
   multiInstance: boolean;
   animations: boolean;
   glass: boolean;
@@ -70,6 +77,8 @@ export interface SearchHit {
   icon: string;
 }
 
+export interface Companion { path: string; args: string; on: boolean; closeWith: boolean }
+
 export interface RobloxSettings {
   found: boolean;
   quality: number | null;
@@ -127,6 +136,12 @@ export interface Server {
   fps: number;
   ping: number;
 }
+
+/** An invite to a server: a page on the AniBlox site that opens Roblox there (no AniBlox needed). */
+export const inviteLink = (placeId: number, jobId: string) => `https://aniblox.pages.dev/join/${placeId}/${jobId}`;
+
+/** When a server started and which place version it runs (RoValra). */
+export interface ServerAge { id: string; firstSeen: string; version: number }
 
 export interface NetReport {
   /** active VPN-like adapters */
@@ -462,6 +477,7 @@ export const api = {
   servers: (placeId: number, order: "Asc" | "Desc", cursor?: string | null) =>
     invoke<{ servers: Server[]; next: string | null }>("list_servers", { placeId, order, cursor: cursor ?? null }),
   serverPlace: (placeId: number, jobId: string) => invoke<ServerPlace>("server_place", { placeId, jobId }),
+  serverAges: (placeId: number, ids: string[]) => invoke<ServerAge[]>("server_ages", { placeId, ids }),
   serversWarmup: () => invoke<void>("servers_warmup"),
   netCheck: (measure: boolean) => invoke<NetReport>("net_check", { measure }),
   netOpenSettings: (page: "proxy" | "vpn") => invoke<void>("net_open_settings", { page }),

@@ -55,6 +55,37 @@ pub async fn list_servers(place_id: u64, order: String, cursor: Option<String>) 
     Ok(ServerPage { servers, next: v["nextPageCursor"].as_str().map(String::from) })
 }
 
+/// When a server started and which version of the place it runs — from RoValra's public server
+/// tracker (apis.rovalra.com, the same source Fishstrap and Froststrap use). Servers it hasn't
+/// seen are left out. Up to 50 servers per request.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerAge {
+    pub id: String,
+    /// ISO 8601, UTC
+    pub first_seen: String,
+    pub version: u64,
+}
+
+#[tauri::command]
+pub async fn server_ages(place_id: u64, ids: Vec<String>) -> Res<Vec<ServerAge>> {
+    let client = crate::deploy::http();
+    let ids: Vec<String> = ids.into_iter().filter(|i| !i.is_empty() && i.chars().all(|c| c.is_ascii_hexdigit() || c == '-')).collect();
+    // a few requests at most (50 servers each), one after another: gentle on RoValra
+    let mut out = Vec::new();
+    for chunk in ids.chunks(50) {
+        let url = format!("https://apis.rovalra.com/v1/servers/details?place_id={place_id}&server_ids={}", chunk.join(","));
+        let Ok(r) = client.get(url).timeout(std::time::Duration::from_secs(8)).send().await else { continue };
+        let Ok(v) = r.json::<serde_json::Value>().await else { continue };
+        for s in v["servers"].as_array().into_iter().flatten() {
+            if let (Some(id), Some(seen)) = (s["server_id"].as_str(), s["first_seen"].as_str()) {
+                out.push(ServerAge { id: id.to_string(), first_seen: seen.to_string(), version: s["place_version"].as_u64().unwrap_or(0) });
+            }
+        }
+    }
+    Ok(out)
+}
+
 #[derive(Serialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Place {

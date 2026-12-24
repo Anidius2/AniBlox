@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, type AppUpdate, type NetReport, type RobloxSettings } from "../api";
+import { api, type AppUpdate, type Companion, type NetReport, type RobloxSettings } from "../api";
 import { ColorPick } from "../components/ColorPick";
 import { Icon } from "../components/Icon";
+import { NumStep } from "../components/NumStep";
 import { useStore } from "../store";
 import { sfx } from "../sfx";
 
@@ -97,7 +98,7 @@ export function Pictures() {
 }
 
 const QUALITY = ["Авто", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"];
-const FPS = [30, 60, 120, 144, 165, 240];
+const FPS = [60, 120, 144, 165, 240, 360, 500, 1000];
 
 /** Roblox's own settings, edited without starting the game. */
 export function RobloxGraphics() {
@@ -135,10 +136,13 @@ export function RobloxGraphics() {
       {s.fpsCap != null && (
         <div className="setting">
           <span className="strong">{L("Лимит FPS", "FPS cap")}</span>
-          <div className="seg">
-            {FPS.map((f) => (
-              <button key={f} disabled={locked} className={`seg__btn ${s.fpsCap === f ? "seg__btn--on" : ""}`} onClick={() => void save({ fpsCap: f })}>{f}</button>
-            ))}
+          <div className="row">
+            <div className="seg">
+              {FPS.map((f) => (
+                <button key={f} disabled={locked} className={`seg__btn ${s.fpsCap === f ? "seg__btn--on" : ""}`} onClick={() => void save({ fpsCap: f })}>{f}</button>
+              ))}
+            </div>
+            <NumStep lazy value={s.fpsCap > 0 ? s.fpsCap : 60} min={30} max={1000} step={10} disabled={locked} onChange={(v) => void save({ fpsCap: v })} />
           </div>
         </div>
       )}
@@ -254,7 +258,7 @@ const HOTKEYS: Array<[string, string, string]> = [
   ["rejoin", "Перезайти на этот сервер (или на последний)", "Rejoin this server (or the last one)"],
   ["hop", "Другой сервер этой игры", "Another server of this game"],
   ["friend", "Зайти к другу из последнего уведомления", "Join the friend from the latest pop-up"],
-  ["copy", "Скопировать ссылку на сервер", "Copy the server link"],
+  ["copy", "Скопировать приглашение на сервер", "Copy a server invite"],
   ["mute", "Выключить / включить звук Roblox", "Mute / unmute Roblox"],
   ["window", "Открыть / скрыть AniBlox", "Show / hide AniBlox"],
   ["kill", "Закрыть Roblox", "Close Roblox"],
@@ -414,5 +418,85 @@ export function NetCheck() {
         </div>
       ))}
     </section>
+  );
+}
+
+
+/** Settings → Roblox: auto-rejoin, process priority, memory trim, own programs next to Roblox. */
+export function RobloxExtras() {
+  const { L, settings, update, fail } = useStore();
+  if (!settings) return null;
+  const comps = settings.companions ?? [];
+  const setComps = (c: Companion[]) => void update({ companions: c }).catch(fail);
+  const add = async () => {
+    const file = await open({ multiple: false, filters: [{ name: L("Программы", "Programs"), extensions: ["exe", "bat", "cmd", "lnk"] }] });
+    if (typeof file === "string") setComps([...comps, { path: file, args: "", on: true, closeWith: true }]);
+  };
+  const name = (p: string) => p.split(/[\\/]/).pop() ?? p;
+  return (
+    <>
+      <div className="setting">
+        <div className="setting__text">
+          <span className="strong">{L("Автоперезаход", "Auto-rejoin")}</span>
+          <span className="muted small">{L("При потере связи или кике за бездействие — повторный вход на тот же сервер", "On a lost connection or an idle kick — joins the same server again")}</span>
+        </div>
+        <Toggle on={settings.autoRejoin ?? false} label="auto-rejoin" onChange={(v) => void update({ autoRejoin: v })} />
+      </div>
+
+      <div className="setting">
+        <div className="setting__text">
+          <span className="strong">{L("Приоритет Roblox", "Roblox priority")}</span>
+          <span className="muted small">{L("Высокий приоритет даёт Roblox больше процессорного времени и может замедлить другие программы", "A higher priority gives Roblox more CPU time and can slow other programs down")}</span>
+        </div>
+        <div className="seg">
+          {([["normal", L("Обычный", "Normal")], ["above", L("Выше обычного", "Above normal")], ["high", L("Высокий", "High")]] as const).map(([id, label]) => (
+            <button key={id} className={`seg__btn ${(settings.robloxPriority ?? "normal") === id ? "seg__btn--on" : ""}`} onClick={() => void update({ robloxPriority: id })}>{label}</button>
+          ))}
+        </div>
+      </div>
+
+      <div className="setting">
+        <div className="setting__text">
+          <span className="strong">{L("Очистка памяти Roblox", "Trim Roblox's memory")}</span>
+          <span className="muted small">{L("Освобождает оперативную память. Возможны кратковременные подлагивания сразу после очистки", "Frees RAM. Short stutters are possible right after a trim")}</span>
+        </div>
+        <div className="seg">
+          {[0, 5, 15, 30].map((m) => (
+            <button key={m} className={`seg__btn ${(settings.trimMemoryMin ?? 0) === m ? "seg__btn--on" : ""}`} onClick={() => void update({ trimMemoryMin: m })}>
+              {m === 0 ? L("Выкл", "Off") : L(`${m} мин`, `${m} min`)}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="setting setting--col">
+        <div className="row">
+          <div className="setting__text grow">
+            <span className="strong">{L("Программы вместе с Roblox", "Programs with Roblox")}</span>
+            <span className="muted small">{L("Запускаются при старте Roblox", "Started when Roblox starts")}</span>
+          </div>
+          <button className="btn btn--ghost" onClick={() => void add()}><Icon name="plus" size={16} /> {L("Добавить", "Add")}</button>
+        </div>
+        {comps.length > 0 && (
+          <div className="comps">
+            {comps.map((c, i) => (
+              <div className="comp" key={c.path + i}>
+                <Toggle on={c.on} label={name(c.path)} onChange={(v) => setComps(comps.map((x, j) => (j === i ? { ...x, on: v } : x)))} />
+                <div className="comp__main">
+                  <span className="strong ellipsis" title={c.path}>{name(c.path)}</span>
+                  <input className="input input--small" value={c.args} placeholder={L("Аргументы", "Arguments")}
+                    onChange={(e) => setComps(comps.map((x, j) => (j === i ? { ...x, args: e.target.value } : x)))} />
+                </div>
+                <label className="check" title={L("Закрывать вместе с Roblox", "Close together with Roblox")}>
+                  <input type="checkbox" checked={c.closeWith} onChange={(e) => setComps(comps.map((x, j) => (j === i ? { ...x, closeWith: e.target.checked } : x)))} />
+                  {L("Закрывать с Roblox", "Close with Roblox")}
+                </label>
+                <button className="icon-btn icon-btn--danger" aria-label={L("Убрать", "Remove")} title={L("Убрать", "Remove")} onClick={() => setComps(comps.filter((_, j) => j !== i))}><Icon name="trash" size={16} /></button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </>
   );
 }

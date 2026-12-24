@@ -381,6 +381,11 @@ fn tooltip(app: &AppHandle, text: &str) {
 
 /// Closes Roblox the way the window's X does (taskkill without /F asks it to close).
 /// `force`: if it is still there after 5 seconds (hung), end it for good.
+/// Closes Roblox (for a rejoin when several windows are allowed).
+pub fn close_roblox_now() {
+    close_roblox(false)
+}
+
 fn close_roblox(force: bool) {
     #[cfg(windows)]
     {

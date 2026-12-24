@@ -144,9 +144,10 @@ fn run(app: &AppHandle, action: &str) {
             } else if s.private_server || s.job_id.is_empty() {
                 tr("Это приватный сервер — по ссылке на него не зайти", "It's a private server — it can't be joined by link")
             } else {
-                let link = format!("https://www.roblox.com/games/start?placeId={}&gameInstanceId={}", s.place_id, s.job_id);
+                // an invite page on the AniBlox site: opens Roblox on this server, AniBlox not needed
+                let link = format!("https://aniblox.pages.dev/join/{}/{}", s.place_id, s.job_id);
                 if crate::shell::copy_text(&link).is_ok() {
-                    tr("Ссылка на сервер скопирована", "Server link copied")
+                    tr("Приглашение на сервер скопировано", "Server invite copied")
                 } else {
                     tr("Не удалось скопировать ссылку", "Couldn't copy the link")
                 }
