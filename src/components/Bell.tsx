@@ -65,7 +65,7 @@ export function Bell() {
       img = c.icon;
       icon = "games";
       title = L("Roblox вылетел", "Roblox crashed");
-      text = c.name ? L(`${c.name} · перезайти`, `${c.name} · rejoin`) : "";
+      text = c.placeId ? L(`${c.name} · перезайти`, `${c.name} · rejoin`) : L("Без игры", "Not in a game");
       if (c.placeId) act = () => void api.notifyJoin(c.placeId, c.jobId).catch(fail);
     } else if (n.game) {
       const g = n.game;

@@ -272,9 +272,12 @@ pub fn crash(app: &AppHandle, code: u32) {
     let (place_id, job_id, name, icon) = if s.place_id > 0 {
         (s.place_id, s.job_id.clone(), s.game.as_ref().map(|g| g.name.clone()).unwrap_or_default(), s.game.as_ref().map(|g| g.icon.clone()).unwrap_or_default())
     } else {
+        // only a game that ended just now (the crash itself closed it); on Roblox's home screen
+        // there is no game, and an older one from the history must not be offered to rejoin
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         match crate::activity::history().into_iter().next() {
-            Some(h) => (h.place_id, h.job_id, h.name, h.icon),
-            None => (0, String::new(), String::new(), String::new()),
+            Some(h) if now.saturating_sub(h.end) <= 20 => (h.place_id, h.job_id, h.name, h.icon),
+            _ => (0, String::new(), String::new(), String::new()),
         }
     };
     let n = Note { friend: None, text: None, joinable: false, own: false, update: None, wish: None, crash: Some(CrashNote { place_id, job_id, name, icon, code: format!("{code:#x}") }), game: None };

@@ -89,7 +89,7 @@ export function Notify() {
         <div className="note__avatar note__avatar--item">{c.icon ? <img src={c.icon} alt="" /> : <Icon name="games" size={26} />}<span className="note__heart note__heart--crash"><Icon name="close" size={11} /></span></div>
         <div className="note__body">
           <span className="note__title">{L("Roblox вылетел", "Roblox crashed")}</span>
-          {c.name && <span className="note__text ellipsis">{c.name}</span>}
+          <span className="note__text ellipsis">{c.name || L("Без игры", "Not in a game")}</span>
           <div className="note__btns">
             {c.placeId > 0 && <button className="btn btn--small" onClick={(e) => { e.stopPropagation(); rejoin(); }}>{L("Перезайти", "Rejoin")}</button>}
             <button className="btn btn--ghost btn--small" onClick={(e) => { e.stopPropagation(); void api.openFolder("logs").catch(() => {}); }}>{L("Лог", "Log")}</button>
