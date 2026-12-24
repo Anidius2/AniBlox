@@ -538,7 +538,10 @@ async fn cf(token: &str, method: reqwest::Method, path: &str, body: Option<Value
     if !status.is_success() || v["success"].as_bool() == Some(false) {
         let msg = v["errors"][0]["message"].as_str().unwrap_or("").to_string();
         return Err(match status.as_u16() {
-            401 | 403 => "Cloudflare не принял токен. Проверьте, что у него есть права Workers Scripts: Edit и Workers KV Storage: Edit".into(),
+            401 | 403 => format!(
+                "Cloudflare не принял токен. Проверьте, что у него есть права Workers Scripts: Edit и Workers KV Storage: Edit{}",
+                if msg.is_empty() { String::new() } else { format!(" ({msg})") }
+            ),
             _ => format!("Cloudflare: {}", if msg.is_empty() { status.to_string() } else { msg }),
         });
     }
@@ -694,10 +697,28 @@ pub async fn cloud_connect(token: String, signin: bool) -> Res<View> {
     if open(&s.webhook).is_none() {
         return Err("Сначала нужна ссылка вебхука Discord".into());
     }
-    let accounts = cf(&token, reqwest::Method::GET, "/accounts?per_page=5", None).await?;
-    let account_id = accounts["result"][0]["id"].as_str().ok_or("У токена нет доступа ни к одному аккаунту Cloudflare")?.to_string();
+    // The login can hold several Cloudflare accounts while the token opens only some of them:
+    // the first one the token can actually use is taken (the one with our storage, if any).
+    let accounts = cf(&token, reqwest::Method::GET, "/accounts?per_page=50", None).await?;
+    let ids: Vec<String> = accounts["result"].as_array().map(|a| a.iter().filter_map(|x| x["id"].as_str().map(String::from)).collect()).unwrap_or_default();
+    let mut usable: Option<(String, Value)> = None;
+    let mut last = String::from("У токена нет доступа ни к одному аккаунту Cloudflare");
+    for id in ids {
+        match cf(&token, reqwest::Method::GET, &format!("/accounts/{id}/storage/kv/namespaces?per_page=100"), None).await {
+            Ok(list) => {
+                let ours = list["result"].as_array().is_some_and(|a| a.iter().any(|n| n["title"].as_str() == Some("aniblox-cloud")));
+                if usable.is_none() || ours {
+                    usable = Some((id, list));
+                }
+                if ours {
+                    break;
+                }
+            }
+            Err(e) => last = e,
+        }
+    }
+    let (account_id, list) = usable.ok_or(last)?;
     // storage: reuse ours if it's already there
-    let list = cf(&token, reqwest::Method::GET, &format!("/accounts/{account_id}/storage/kv/namespaces?per_page=100"), None).await?;
     let existing = list["result"].as_array().and_then(|a| a.iter().find(|n| n["title"].as_str() == Some("aniblox-cloud")).and_then(|n| n["id"].as_str().map(String::from)));
     let namespace_id = match existing {
         Some(id) => id,
