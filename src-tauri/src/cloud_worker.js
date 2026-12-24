@@ -52,8 +52,15 @@ async function twice(env) {
     mem.pass = pass;
     await run(env, mem);
   }
-  const after = JSON.stringify(mem.state);
-  if (after !== before) await env.KV.put("state", after);
+  // The state is written when a card went out (so it isn't sent twice) and otherwise at most
+  // every 15 minutes: small changes (a friend going offline, a price moving) can wait. The free
+  // plan allows 1000 KV writes a day for the whole Cloudflare account.
+  const now = Date.now();
+  const due = mem.sent || !mem.state.savedAt || now - mem.state.savedAt > 15 * 60e3;
+  if (due && JSON.stringify({ ...mem.state, savedAt: 0 }) !== JSON.stringify({ ...JSON.parse(before), savedAt: 0 })) {
+    mem.state.savedAt = now;
+    await env.KV.put("state", JSON.stringify(mem.state));
+  }
 }
 
 async function run(env, mem) {
@@ -129,6 +136,7 @@ async function run(env, mem) {
     // at the PC the cards come quietly, or not at all, as the player chose
     const atPc = (mem.pc.until || 0) > Date.now() ? cfg.atPc || "silent" : "normal";
     if (atPc !== "skip") await post(env.WEBHOOK, out, atPc === "silent");
+    mem.sent = true;
   }
 }
 

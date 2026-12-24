@@ -74,9 +74,18 @@ fn color_arg(t: &ThemeSettings) -> Res<String> {
 
 /// Makes the theme for the installed Roblox when it is missing or out of date.
 /// `progress`: 0..1 while working.
+/// One theme is made at a time: two runs at once (a launch while "Apply" works, or two clicks)
+/// would delete each other's files in mod.part.
+static MAKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 pub async fn ensure(settings: &crate::settings::Settings, progress: std::sync::Arc<dyn Fn(f64) + Send + Sync>) -> Res<bool> {
     let t = settings.mods.theme.clone();
     if !t.on || fresh(&t) {
+        return Ok(false);
+    }
+    let _one = MAKING.lock().await;
+    // a run that was waiting may find the theme already made by the one before it
+    if fresh(&t) {
         return Ok(false);
     }
     let inst = crate::deploy::installed();
@@ -103,7 +112,7 @@ pub async fn ensure(settings: &crate::settings::Settings, progress: std::sync::A
     }
 
     let part = root().join("mod.part");
-    let _ = std::fs::remove_dir_all(&part);
+    clear_dir(&part);
     let cfg = serde_json::json!({
         "output": part,
         "cacheDir": cache,
@@ -143,11 +152,22 @@ pub async fn ensure(settings: &crate::settings::Settings, progress: std::sync::A
 
     // swap in the new files, then record what they were made from
     let out = out_dir();
-    let _ = std::fs::remove_dir_all(&out);
+    clear_dir(&out);
     std::fs::rename(&part, &out).ctx("Папка темы")?;
     write_json(&root().join("made.json"), &Made { guid: inst.version_guid.clone(), theme: Some(t), way: WAY })?;
     progress(1.0);
     Ok(true)
+}
+
+/// Deletes a folder, a few times if needed: an antivirus or the search indexer can hold a file
+/// that was just written for a moment ("access denied").
+fn clear_dir(dir: &std::path::Path) {
+    for _ in 0..5 {
+        if !dir.exists() || std::fs::remove_dir_all(dir).is_ok() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
 }
 
 /// Background pictures that are still files (most of the app's background is drawn by code inside
