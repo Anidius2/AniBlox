@@ -51,32 +51,27 @@ async fn site_post(path: &str, body: &Value, key: Option<&str>) -> Res<Value> {
     Ok(v)
 }
 
-async fn set_description(text: &str) -> Res<String> {
-    let v = crate::auth::post_json("https://users.roblox.com/v1/description", &json!({ "description": text }), &[]).await?;
-    Ok(v["description"].as_str().unwrap_or("").to_string())
-}
-
-/// Proves the active account: the site's code goes into the profile's description for a few
-/// seconds, the site sees it on the public profile, the old description comes back.
+/// Proves the active account: the site gives a colour, the avatar's torso takes it for a few
+/// seconds, the site sees it on the public avatar, the old colours come back. (Roblox no longer
+/// shows profile descriptions to outsiders; avatar colours are public, and only the owner can set them.)
 #[tauri::command]
 pub async fn site_verify() -> Res<SiteStatus> {
     let acc = crate::auth::account().ok_or("Нужно войти в аккаунт Roblox")?;
     let code = site_post("/api/auth/start", &json!({ "userId": acc.id }), None).await?["code"].as_str().unwrap_or("").to_string();
-    if code.is_empty() {
+    if code.len() != 6 {
         return Err("Сайт AniBlox не выдал код".into());
     }
-    let old = crate::auth::get_json("https://users.roblox.com/v1/description").await?["description"].as_str().unwrap_or("").to_string();
-    // Roblox keeps up to 1000 characters; a long description gives way to the code for a moment
-    let with_code = if old.chars().count() + code.len() + 1 <= 1000 { if old.is_empty() { code.clone() } else { format!("{old}\n{code}") } } else { code.clone() };
+    let old = crate::auth::get_json("https://avatar.roblox.com/v2/avatar/avatar").await?["bodyColor3s"].clone();
+    if !old.is_object() {
+        return Err("Не удалось прочитать цвета аватара".into());
+    }
+    let mut with_code = old.clone();
+    with_code["torsoColor3"] = json!(code);
     let result = async {
-        let shown = set_description(&with_code).await?;
-        if !shown.to_lowercase().contains(&code) {
-            return Err("Фильтр Roblox скрыл код в описании. Повторите попытку: слова кода будут другими".to_string());
-        }
-        // Roblox's public profile can lag behind the change by a minute or more: up to 2 minutes
+        crate::auth::post_json("https://avatar.roblox.com/v2/avatar/set-body-colors", &with_code, &[]).await?;
         let mut last = String::new();
-        for i in 0..24 {
-            tokio::time::sleep(Duration::from_millis(if i == 0 { 2000 } else { 5000 })).await;
+        for i in 0..20 {
+            tokio::time::sleep(Duration::from_millis(if i == 0 { 1500 } else { 3000 })).await;
             match site_post("/api/auth/finish", &json!({ "userId": acc.id }), None).await {
                 Ok(v) => return v["token"].as_str().map(String::from).ok_or_else(|| "Сайт AniBlox не выдал ключ".to_string()),
                 // only "not visible yet" is worth waiting for
@@ -84,12 +79,12 @@ pub async fn site_verify() -> Res<SiteStatus> {
                 Err(e) => return Err(e),
             }
         }
-        Err(format!("{last}. Roblox не показал новое описание за 2 минуты, попробуйте ещё раз позже"))
+        Err(format!("{last}. Roblox не показал новый цвет за минуту, попробуйте ещё раз позже"))
     }
     .await;
-    // the description goes back whatever happened
-    if let Err(e) = set_description(&old).await {
-        crate::util::log(format!("site: description not restored: {e}"));
+    // the colours go back whatever happened
+    if let Err(e) = crate::auth::post_json("https://avatar.roblox.com/v2/avatar/set-body-colors", &old, &[]).await {
+        crate::util::log(format!("site: body colours not restored: {e}"));
     }
     let token = result?;
     let mut all = keys();

@@ -70,7 +70,7 @@ export function SiteProfile() {
               ? L("Нужен вход в аккаунт Roblox в AniBlox.", "Requires signing in to Roblox in AniBlox.")
               : st.verified
                 ? L(`${account?.displayName ?? ""} подтверждён. Картинки образов по ссылкам хранятся 90 дней, до 30 образов.`, `${account?.displayName ?? ""} is confirmed. Look pictures in links are kept for 90 days, up to 30 looks.`)
-                : L("Подтверждение: на несколько секунд в описание профиля Roblox добавляется код, сайт его проверяет, затем описание возвращается прежним. Вход в Roblox не передаётся.", "Confirmation: a code is added to the Roblox profile's description for a few seconds, the site checks it, then the description is restored. The Roblox sign-in is never sent.")}</span>
+                : L("Подтверждение: на несколько секунд торс аватара Roblox окрашивается в цвет-код, сайт его проверяет, затем цвета возвращаются. Вход в Roblox не передаётся.", "Confirmation: the Roblox avatar's torso takes a code colour for a few seconds, the site checks it, then the colours come back. The Roblox sign-in is never sent.")}</span>
           </div>
           {st?.signedIn && !st.verified && (
             <button className="btn" disabled={busy} onClick={() => void verify()}>{busy ? <span className="dots" /> : L("Подтвердить", "Confirm")}</button>
