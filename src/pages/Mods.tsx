@@ -4,6 +4,7 @@ import { api, type ModSet, type ModSets, type ModSettings, type ModsInfo } from 
 import { Icon } from "../components/Icon";
 import { useStore } from "../store";
 import { GuideWindow } from "../components/GuideWindow";
+import { ModCatalog } from "../components/ModCatalog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 
 type Kind = "death" | "cursor" | "font" | "shiftlock" | "emoji" | `snd-${string}`;
@@ -233,6 +234,8 @@ export function Mods() {
         <EmojiMod m={m} set={set} info={info} pick={() => void pick("emoji")} reload={load} />
 
         <SoundsMod info={info} m={m} set={set} pick={(slot) => void pick(slot === "death" ? "death" : `snd-${slot}`)} reload={load} />
+
+        <ModCatalog m={m} set={set} />
 
         <section className="mod mod--wide">
           <div className="mod__icon"><Icon name="folder" size={22} /></div>

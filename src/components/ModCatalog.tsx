@@ -1,0 +1,130 @@
+import { useEffect, useMemo, useState } from "react";
+import { api, type CatalogMod, type ModSettings } from "../api";
+import { Icon } from "./Icon";
+import { useStore } from "../store";
+
+/** Mods from the AniBlox site: installed in one click, on or off per mod set, without a browser. */
+export function ModCatalog({ m, set }: { m: ModSettings; set: (patch: Partial<ModSettings>) => void }) {
+  const { L, fail, update, toast, openMenu } = useStore();
+  const [list, setList] = useState<CatalogMod[] | null>(null);
+  const [error, setError] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState<string | null>(null);
+  const [all, setAll] = useState(false);
+
+  const load = () => {
+    setError(false);
+    api.modsCatalog().then(setList).catch(() => setError(true));
+  };
+  useEffect(load, []);
+
+  const shown = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const all = list ?? [];
+    const hit = q ? all.filter((x) => `${x.name} ${x.author} ${x.description}`.toLowerCase().includes(q)) : all;
+    // installed ones first, then the catalog's own order
+    return [...hit].sort((a, b) => Number(b.installed) - Number(a.installed));
+  }, [list, query]);
+
+  const mark = (id: string, installed: boolean) => setList((l) => l?.map((x) => (x.id === id ? { ...x, installed } : x)) ?? l);
+
+  const install = async (x: CatalogMod) => {
+    if (busy) return;
+    setBusy(x.id);
+    try {
+      await api.modsCatalogInstall(x.id, x.download);
+      await update({}, { silent: true });
+      mark(x.id, true);
+      toast(L("Применится при следующем запуске Roblox", "Applies on the next Roblox launch"), "ok");
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const remove = async (x: CatalogMod) => {
+    try {
+      await api.modsCatalogRemove(x.id);
+      await update({}, { silent: true });
+      mark(x.id, false);
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const toggle = (x: CatalogMod) => {
+    const on = m.catalog.includes(x.id);
+    set({ catalog: on ? m.catalog.filter((id) => id !== x.id) : [...m.catalog, x.id] });
+  };
+
+  const menu = (e: React.MouseEvent, x: CatalogMod) => {
+    if (!x.installed) return;
+    openMenu(e, [{ label: L("Удалить файлы мода", "Delete the mod's files"), icon: "trash", danger: true, onClick: () => void remove(x) }]);
+  };
+
+  return (
+    <section className="mod mod--wide">
+      <div className="mod__icon"><Icon name="download" size={22} /></div>
+      <div className="tile__head">
+        <h2 className="mod__title">{L("Каталог модов", "Mod catalog")}</h2>
+        {list && list.length > 6 && (
+          <input className="input cat__search" value={query} placeholder={L("Поиск", "Search")} onChange={(e) => setQuery(e.target.value)} />
+        )}
+      </div>
+      <p className="muted small">{L("Включённые моды действуют в текущем наборе. Свои файлы из папки модов ложатся поверх модов каталога.", "Mods that are on apply to the current set. Your own files from the mods folder go over catalog mods.")}</p>
+
+      {error && (
+        <div className="row small">
+          <span className="warn">{L("Каталог недоступен", "The catalog is unavailable")}</span>
+          <button className="linkbtn" onClick={load}>{L("Повторить", "Retry")}</button>
+        </div>
+      )}
+      {!list && !error && (
+        <div className="cat">
+          {[0, 1, 2, 3].map((i) => <div key={i} className="catc catc--ghost"><span className="catc__img" /><span className="shimmer" /></div>)}
+        </div>
+      )}
+      {list && (
+        <div className="cat">
+          {(all || query ? shown : shown.slice(0, 8)).map((x, i) => {
+            const on = x.installed && m.catalog.includes(x.id);
+            const wide = open === x.id;
+            return (
+              <article key={x.id} className={`catc ${on ? "catc--on" : ""}`} style={{ animationDelay: `${Math.min(i, 12) * 35}ms` }} onContextMenu={(e) => menu(e, x)}>
+                <button className="catc__img" onClick={() => setOpen(wide ? null : x.id)} aria-label={x.name}>
+                  {x.thumbnail ? <img src={x.thumbnail} alt="" loading="lazy" onError={(e) => (e.currentTarget.style.visibility = "hidden")} /> : <Icon name="mods" size={28} />}
+                  {on && <span className="catc__on"><Icon name="check" size={13} /></span>}
+                </button>
+                <div className="catc__body">
+                  <b className="catc__name" title={x.name}>{x.name}</b>
+                  <span className="muted small catc__by">{x.author ? `${x.author} · ` : ""}{x.source}</span>
+                  {x.description && <p className={`small catc__desc ${wide ? "catc__desc--open" : ""}`} onClick={() => setOpen(wide ? null : x.id)}>{x.description}</p>}
+                </div>
+                <div className="catc__act">
+                  {x.installed ? (
+                    <>
+                      <button role="switch" aria-checked={on} aria-label={x.name} className={`toggle ${on ? "toggle--on" : ""}`} onClick={() => toggle(x)}>
+                        <span className="toggle__knob" />
+                      </button>
+                      <span className="muted small">{on ? L("Включён", "On") : L("Выключен", "Off")}</span>
+                    </>
+                  ) : (
+                    <button className="btn catc__get" disabled={busy !== null} onClick={() => void install(x)}>
+                      {busy === x.id ? <span className="dots" /> : <><Icon name="download" size={15} /> {L("Установить", "Install")}</>}
+                    </button>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+          {shown.length === 0 && <p className="muted small">{L("Ничего не найдено", "Nothing found")}</p>}
+        </div>
+      )}
+      {list && !query && shown.length > 8 && (
+        <button className="linkbtn" onClick={() => setAll(!all)}>{all ? L("Свернуть", "Collapse") : L(`Показать все (${shown.length})`, `Show all (${shown.length})`)}</button>
+      )}
+    </section>
+  );
+}

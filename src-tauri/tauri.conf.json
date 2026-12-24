@@ -12,7 +12,7 @@
   "app": {
     "windows": [],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' https://tr.rbxcdn.com https://*.rbxcdn.com data: blob: asset: http://asset.localhost; font-src 'self' data:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost asset: http://asset.localhost",
+      "csp": "default-src 'self'; img-src 'self' https://tr.rbxcdn.com https://*.rbxcdn.com https://raw.githubusercontent.com https://aniblox.pages.dev data: blob: asset: http://asset.localhost; font-src 'self' data:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost asset: http://asset.localhost",
       "assetProtocol": { "enable": true, "scope": [] }
     }
   },

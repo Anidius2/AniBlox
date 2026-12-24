@@ -112,6 +112,11 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
     }
 }
 
+/// `walk` for other modules (the catalog's folders).
+pub fn walk_pub(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
+    walk(root, dir, out)
+}
+
 /// Files in the user's Mods folder: (accepted relative path, file) and the rejected names.
 pub fn user_mods() -> (Vec<(String, PathBuf)>, Vec<String>) {
     let root = mods_dir();
@@ -143,6 +148,10 @@ fn custom_asset(kind: &str) -> Option<PathBuf> {
 /// Everything that should lie over the version folder, path → bytes.
 fn overlay(dir: &Path, guid: &str, m: &ModSettings) -> Res<BTreeMap<String, Vec<u8>>> {
     let mut out = BTreeMap::new();
+    // catalog mods first: the player's own files and the picks below go over them
+    for (rel, path) in crate::catalog::files(m) {
+        out.insert(rel, std::fs::read(&path).ctx("Мод из каталога")?);
+    }
     let (files, _) = user_mods();
     for (rel, path) in files {
         out.insert(rel, std::fs::read(&path).ctx("Мод")?);

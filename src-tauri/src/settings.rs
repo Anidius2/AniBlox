@@ -135,11 +135,13 @@ pub struct ModSettings {
     pub shift_lock: String,
     /// chat emoji style: default | one of mods::EMOJI | custom
     pub emoji: String,
+    /// catalog mods that are on (ids, see catalog.rs), in the order they lie over each other
+    pub catalog: Vec<String>,
 }
 
 impl Default for ModSettings {
     fn default() -> Self {
-        Self { death_sound: "default".into(), cursor: "default".into(), font: "default".into(), shift_lock: "default".into(), emoji: "default".into() }
+        Self { death_sound: "default".into(), cursor: "default".into(), font: "default".into(), shift_lock: "default".into(), emoji: "default".into(), catalog: Vec::new() }
     }
 }
 

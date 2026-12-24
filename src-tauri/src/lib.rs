@@ -15,6 +15,7 @@ mod modsets;
 mod importer;
 mod gameupdates;
 mod tune;
+mod catalog;
 mod multi;
 mod notify;
 mod procs;
@@ -160,6 +161,9 @@ pub fn run() {
             modsets::modsets_restore,
             importer::import_sources,
             importer::import_run,
+            catalog::mods_catalog,
+            catalog::mods_catalog_install,
+            catalog::mods_catalog_remove,
             tray::tray_menu_ready,
             tray::tray_menu_place,
             tray::tray_menu_hide,

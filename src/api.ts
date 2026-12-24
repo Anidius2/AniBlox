@@ -101,6 +101,20 @@ export interface ModSettings {
   font: "default" | "aniblox" | "comfortaa" | "unbounded" | "nunito" | "pixel" | "rubikmono" | "custom";
   shiftLock: "default" | "blocks" | "ring" | "plus" | "custom";
   emoji: string;
+  /** catalog mods that are on, in the order they lie over each other */
+  catalog: string[];
+}
+
+/** A mod from the catalog on aniblox.pages.dev. */
+export interface CatalogMod {
+  id: string;
+  name: string;
+  author: string;
+  description: string;
+  download: string;
+  thumbnail: string;
+  source: string;
+  installed: boolean;
 }
 
 export interface DiscordSettings {
@@ -441,6 +455,9 @@ export const api = {
   splashDemo: () => invoke<void>("splash_demo"),
   openLauncher: () => invoke<void>("open_launcher"),
   modsInfo: () => invoke<ModsInfo>("mods_info"),
+  modsCatalog: () => invoke<CatalogMod[]>("mods_catalog"),
+  modsCatalogInstall: (id: string, url: string) => invoke<ModSettings>("mods_catalog_install", { id, url }),
+  modsCatalogRemove: (id: string) => invoke<ModSettings>("mods_catalog_remove", { id }),
   modSets: () => invoke<ModSets>("modsets_get"),
   modSetSwitch: (id: string) => invoke<ModSetsView>("modsets_switch", { id }),
   modSetCreate: (name: string, copy: boolean) => invoke<ModSetsView>("modsets_create", { name, copy }),
