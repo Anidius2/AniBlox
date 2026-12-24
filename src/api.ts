@@ -24,6 +24,7 @@ export interface Settings {
   mods: ModSettings;
   discord: DiscordSettings;
   favorites: FavGame[];
+  profile: ProfileSettings;
   autoClean: boolean;
   lastClean: number;
   autoUpdate: boolean;
@@ -118,6 +119,9 @@ export interface ThemeSettings {
   /** background pictures that are still files */
   backgrounds: boolean;
 }
+
+/** The public profile page on aniblox.pages.dev/u/<name>. */
+export interface ProfileSettings { public: boolean; hours: boolean; top: boolean; recent: boolean; favs: boolean; bg: string }
 
 export interface SiteStatus { signedIn: boolean; verified: boolean }
 
@@ -563,6 +567,7 @@ export const api = {
   siteVerify: () => invoke<SiteStatus>("site_verify"),
   siteForget: () => invoke<SiteStatus>("site_forget"),
   /** keeps a Roblox render on the site for a shared look; the key goes into the link */
+  siteProfilePush: () => invoke<void>("site_profile_push"),
   siteKeepRender: (img: string) => invoke<string>("site_keep_render", { img }),
   avatarOfUser: (userId: number) => invoke<AvatarNow>("avatar_of_user", { userId }),
   catalogSearch: (keyword: string, cursor: string) => invoke<{ items: CatItem[]; next: string }>("catalog_search", { keyword, cursor }),

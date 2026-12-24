@@ -115,3 +115,82 @@ pub async fn site_keep_render(img: String) -> Res<String> {
     let v = site_post("/api/look", &json!({ "img": img }), Some(&key)).await?;
     v["key"].as_str().map(String::from).ok_or_else(|| "Сайт AniBlox не сохранил картинку".into())
 }
+
+// ---------- the public profile page ----------
+
+/// What goes to the profile page: only the parts the player chose to show.
+fn profile_data(s: &crate::settings::Settings) -> Value {
+    let p = &s.profile;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let mut h = crate::activity::history();
+    h.retain(|e| e.end > e.start);
+    h.sort_by_key(|e| std::cmp::Reverse(e.end));
+    let mut out = json!({ "bg": p.bg });
+    if p.hours {
+        let all: u64 = h.iter().map(|e| e.end - e.start).sum();
+        let week_from = now.saturating_sub(7 * 86400);
+        let week: u64 = h.iter().filter(|e| e.end > week_from).map(|e| e.end - e.start.max(week_from)).sum();
+        let since = h.iter().map(|e| e.start).min().unwrap_or(0);
+        out["hours"] = json!({ "all": all, "week": week, "since": since });
+    }
+    if p.top {
+        // by game: the universe when known, else the place
+        let mut by: Vec<(u64, u64, String, u64)> = Vec::new();
+        for e in &h {
+            let id = if e.universe_id > 0 { e.universe_id } else { e.place_id };
+            let place = if e.root_place_id > 0 { e.root_place_id } else { e.place_id };
+            match by.iter_mut().find(|x| x.0 == id) {
+                Some(x) => x.3 += e.end - e.start,
+                None => by.push((id, place, e.name.clone(), e.end - e.start)),
+            }
+        }
+        by.sort_by_key(|x| std::cmp::Reverse(x.3));
+        out["top"] = json!(by.iter().take(6).map(|x| json!({ "p": x.1, "n": x.2, "s": x.3 })).collect::<Vec<_>>());
+    }
+    if p.recent {
+        out["recent"] = json!(h
+            .iter()
+            .take(8)
+            .map(|e| json!({ "p": if e.root_place_id > 0 { e.root_place_id } else { e.place_id }, "n": e.name, "at": e.end, "s": e.end - e.start }))
+            .collect::<Vec<_>>());
+    }
+    if p.favs {
+        out["favs"] = json!(s.favorites.iter().take(12).map(|f| json!({ "p": f.place_id, "n": f.name })).collect::<Vec<_>>());
+    }
+    out
+}
+
+static PUSHED: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
+
+async fn push(s: &crate::settings::Settings) -> Res<()> {
+    let acc = crate::auth::account().ok_or("Нужно войти в аккаунт Roblox")?;
+    let key = key_of(acc.id).ok_or("Аккаунт не подтверждён на сайте")?;
+    let body = if s.profile.public { json!({ "public": true, "data": profile_data(s) }) } else { json!({ "public": false }) };
+    site_post("/api/profile", &body, Some(&key)).await?;
+    *PUSHED.lock().unwrap_or_else(|e| e.into_inner()) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    Ok(())
+}
+
+/// Sends the profile now (after its settings changed), or closes it when it is off.
+#[tauri::command]
+pub async fn site_profile_push(store: tauri::State<'_, crate::settings::SettingsStore>) -> Res<()> {
+    let s = store.get();
+    push(&s).await
+}
+
+/// After Roblox closes: the page's playtime and games catch up, at most every 3 hours
+/// (each update is a write, and the site's free storage allows 1000 a day for everyone).
+pub fn profile_after_session(s: crate::settings::Settings) {
+    if !s.profile.public || !site_status().verified {
+        return;
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    if now.saturating_sub(*PUSHED.lock().unwrap_or_else(|e| e.into_inner())) < 3 * 3600 {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = push(&s).await {
+            crate::util::log(format!("site: profile not updated: {e}"));
+        }
+    });
+}

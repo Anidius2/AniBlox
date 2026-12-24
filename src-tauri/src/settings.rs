@@ -48,6 +48,8 @@ pub struct Settings {
     pub discord: DiscordSettings,
     /// pinned games
     pub favorites: Vec<FavGame>,
+    /// the public profile page on the AniBlox site
+    pub profile: ProfileSettings,
     /// clean caches once a week on start
     pub auto_clean: bool,
     /// unix seconds of the last automatic clean
@@ -81,9 +83,33 @@ fn answered() -> bool {
     true
 }
 
+/// What the profile page (aniblox.pages.dev/u/<name>) shows. Nothing is sent while `public` is off.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProfileSettings {
+    pub public: bool,
+    /// playtime in Roblox (all time and the last 7 days)
+    pub hours: bool,
+    /// most played games
+    pub top: bool,
+    /// last sessions
+    pub recent: bool,
+    /// pinned games
+    pub favs: bool,
+    /// a background from the site's set
+    pub bg: String,
+}
+
+impl Default for ProfileSettings {
+    fn default() -> Self {
+        Self { public: false, hours: true, top: true, recent: false, favs: true, bg: "aurora".into() }
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            profile: ProfileSettings::default(),
             lang: "auto".into(),
             theme: "black".into(),
             splash_style: "cover".into(),

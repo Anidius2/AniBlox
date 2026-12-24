@@ -1697,3 +1697,11 @@ input[type="number"] { -moz-appearance: textfield; }
 .guide__box:has(.cat--set) { width: min(820px, 94vw); }
 .cat--set { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
 .catc__state { display: inline-flex; align-items: center; gap: 6px; padding: 8px 2px; }
+/* Settings → Profile: background picker */
+.setting--col { flex-direction: column; align-items: stretch; gap: 12px; }
+.pbgs { display: grid; grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 10px; }
+.pbgs__b { position: relative; aspect-ratio: 16 / 10; border-radius: 14px; border: 2px solid transparent; cursor: pointer; display: flex; align-items: flex-end; padding: 8px; overflow: hidden; transition: transform .25s var(--spring), border-color .2s; }
+.pbgs__b span { font-size: 12px; font-weight: 700; color: #fff; text-shadow: 0 1px 6px rgba(0,0,0,.6); }
+.pbgs__b:hover { transform: translateY(-2px) scale(1.02); }
+.pbgs__b--on { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
+.pf-acts { display: flex; gap: 8px; flex-shrink: 0; }

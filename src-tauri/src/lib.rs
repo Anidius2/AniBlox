@@ -149,6 +149,7 @@ pub fn run() {
             site::site_verify,
             site::site_forget,
             site::site_keep_render,
+            site::site_profile_push,
             settings::get_settings,
             settings::set_settings,
             launch::launch_state,
