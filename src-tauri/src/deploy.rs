@@ -100,6 +100,10 @@ pub fn http() -> reqwest::Client {
             reqwest::Client::builder()
                 .user_agent(concat!("AniBlox/", env!("CARGO_PKG_VERSION")))
                 .connect_timeout(Duration::from_secs(10))
+                // a connection that goes silent mid-answer is dropped: some providers (Russia)
+                // stall Roblox and Cloudflare traffic instead of refusing it, and without this
+                // a request could wait forever; long downloads still work, they keep reading
+                .read_timeout(Duration::from_secs(20))
                 .pool_idle_timeout(Duration::from_secs(60))
                 .build()
                 .unwrap_or_default()
