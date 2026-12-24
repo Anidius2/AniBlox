@@ -73,16 +73,18 @@ pub async fn site_verify() -> Res<SiteStatus> {
         if !shown.to_lowercase().contains(&code) {
             return Err("Фильтр Roblox скрыл код в описании. Повторите попытку: слова кода будут другими".to_string());
         }
-        // the public profile can lag a few seconds behind
+        // Roblox's public profile can lag behind the change by a minute or more: up to 2 minutes
         let mut last = String::new();
-        for i in 0..6 {
-            tokio::time::sleep(Duration::from_millis(if i == 0 { 1500 } else { 2500 })).await;
+        for i in 0..24 {
+            tokio::time::sleep(Duration::from_millis(if i == 0 { 2000 } else { 5000 })).await;
             match site_post("/api/auth/finish", &json!({ "userId": acc.id }), None).await {
                 Ok(v) => return v["token"].as_str().map(String::from).ok_or_else(|| "Сайт AniBlox не выдал ключ".to_string()),
-                Err(e) => last = e,
+                // only "not visible yet" is worth waiting for
+                Err(e) if e.contains("ещё не виден") => last = e,
+                Err(e) => return Err(e),
             }
         }
-        Err(last)
+        Err(format!("{last}. Roblox не показал новое описание за 2 минуты, попробуйте ещё раз позже"))
     }
     .await;
     // the description goes back whatever happened
