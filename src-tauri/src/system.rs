@@ -519,6 +519,40 @@ pub async fn install_app_update(app: AppHandle, url: String) -> Res<()> {
     r
 }
 
+/// The installer: from the site, once more after a pause if the site fails (it is briefly down
+/// while a new version of it goes live), then straight from GitHub Releases.
+async fn fetch_installer(url: &str) -> Res<reqwest::Response> {
+    let mut tries = vec![url.to_string()];
+    if url.starts_with(&format!("{SITE}/download/")) {
+        tries.push(url.to_string());
+        if let Some(gh) = github_installer(url) {
+            tries.push(gh);
+        }
+    }
+    let mut last = String::new();
+    for (i, u) in tries.iter().enumerate() {
+        if i == 1 {
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        }
+        match deploy::http().get(u).send().await.and_then(|r| r.error_for_status()) {
+            Ok(r) => return Ok(r),
+            Err(e) => {
+                crate::util::log(format!("update download {u}: {e}"));
+                last = e.to_string();
+            }
+        }
+    }
+    Err(format!("Не удалось скачать обновление: {last}"))
+}
+
+/// `<site>/download/0.1.6/x64/update` → the same installer on GitHub Releases.
+fn github_installer(url: &str) -> Option<String> {
+    let parts: Vec<&str> = url.strip_prefix(&format!("{SITE}/download/"))?.split('/').collect();
+    let v = parts.iter().find(|p| p.chars().next().is_some_and(|c| c.is_ascii_digit()) && p.chars().all(|c| c.is_ascii_digit() || c == '.'))?;
+    let arch = if parts.contains(&"arm64") { "arm64" } else { "x64" };
+    Some(format!("https://github.com/{UPDATE_REPO}/releases/download/v{v}/AniBlox_{v}_{arch}-update.exe"))
+}
+
 async fn install(app: &AppHandle, url: &str) -> Res<()> {
     let from_github = url.starts_with("https://github.com/") && url.ends_with(".exe");
     let from_site = url.starts_with(&format!("{SITE}/download/"));
@@ -528,7 +562,7 @@ async fn install(app: &AppHandle, url: &str) -> Res<()> {
     let report = |phase: &str, done: u64, total: u64| {
         let _ = app.emit("update:progress", UpdateProgress { phase: phase.into(), done, total, error: None });
     };
-    let mut resp = deploy::http().get(url).send().await.ctx("Нет связи с сервером обновлений")?.error_for_status().ctx("Не удалось скачать обновление")?;
+    let mut resp = fetch_installer(url).await?;
     let total = resp.content_length().unwrap_or(0);
     let mut bytes: Vec<u8> = Vec::with_capacity(total as usize);
     report("download", 0, total);
