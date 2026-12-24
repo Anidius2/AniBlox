@@ -34,8 +34,8 @@ struct Made {
     way: u32,
 }
 
-/// 2: background pictures added
-const WAY: u32 = 2;
+/// 2: background pictures added; 3: the loading glare too
+const WAY: u32 = 3;
 
 fn made() -> Made {
     read_json(&root().join("made.json")).unwrap_or_default()
@@ -152,12 +152,15 @@ pub async fn ensure(settings: &crate::settings::Settings, progress: std::sync::A
 
 /// Background pictures that are still files (most of the app's background is drawn by code inside
 /// RobloxPlayerBeta.exe and can't be changed by files): (package, path inside it, path in Roblox).
-const BACKGROUNDS: [(&str, &str, &str); 9] = [
+const BACKGROUNDS: [(&str, &str, &str); 11] = [
     ("extracontent-textures", "ui/AvatarExperience/PPEWidgetBackgroundDarkTheme.png", "ExtraContent/textures"),
     ("extracontent-textures", "ui/LuaApp/graphic/player-tile-background-dark.png", "ExtraContent/textures"),
     ("extracontent-textures", "ui/LuaApp/graphic/GameDetailsBackground/abkg_general.jpg", "ExtraContent/textures"),
     ("extracontent-textures", "ui/LuaApp/graphic/GameDetailsBackground/loadingBkg_base.jpg", "ExtraContent/textures"),
     ("extracontent-textures", "ui/LuaApp/graphic/Auth/gradient_bg.jpg", "ExtraContent/textures"),
+    // the glare running over grey placeholders while a page loads
+    ("extracontent-textures", "ui/LuaApp/graphic/shimmer_darkTheme.png", "ExtraContent/textures"),
+    ("extracontent-textures", "ui/LuaApp/graphic/shimmer_darkTheme@2x.png", "ExtraContent/textures"),
     ("content-textures2", "ui/Emotes/Large/CircleBackground.png", "content/textures"),
     ("content-textures2", "ui/Emotes/Large/CircleBackground@2x.png", "content/textures"),
     ("content-textures2", "ui/Emotes/Large/CircleBackground@3x.png", "content/textures"),

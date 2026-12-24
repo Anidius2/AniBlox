@@ -138,7 +138,7 @@ export function ThemeMod({ m, set }: { m: ModSettings; set: (patch: Partial<ModS
           <label className="check"><input type="checkbox" checked={t.cursors} onChange={(e) => put({ cursors: e.target.checked })} /> {L("Курсоры", "Cursors")}</label>
           <label className="check"><input type="checkbox" checked={t.shiftlock} onChange={(e) => put({ shiftlock: e.target.checked })} /> Shift-lock</label>
           <label className="check"><input type="checkbox" checked={t.emoteWheel} onChange={(e) => put({ emoteWheel: e.target.checked })} /> {L("Колесо эмоций", "Emote wheel")}</label>
-          <label className="check" title={L("Фон аватара, страницы игры, загрузки и входа. Основной фон приложения задаётся кодом Roblox и не меняется.", "Avatar, game page, loading and sign-in backgrounds. The app's main background is drawn by Roblox's code and doesn't change.")}><input type="checkbox" checked={t.backgrounds} onChange={(e) => put({ backgrounds: e.target.checked })} /> {L("Фоновые картинки", "Background pictures")}</label>
+          <label className="check" title={L("Блик на заглушках при загрузке, фон страницы игры, экрана входа и колеса эмоций. Остальные фоны рисует код Roblox, файлами они не меняются.", "The glare on loading placeholders, the game page, sign-in and emote wheel backgrounds. Other backgrounds are drawn by Roblox's code and can't be changed by files.")}><input type="checkbox" checked={t.backgrounds} onChange={(e) => put({ backgrounds: e.target.checked })} /> {L("Блик загрузки и фоны-картинки", "Loading glare and picture backgrounds")}</label>
         </div>
       </div>
       {(coveredCursor || coveredLock) && (

@@ -85,6 +85,7 @@ dependencies = [
  "discord-rich-presence",
  "drag",
  "hex",
+ "image",
  "md-5",
  "modgenerator",
  "regex",
