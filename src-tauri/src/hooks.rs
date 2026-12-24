@@ -91,6 +91,9 @@ struct Store {
     cloud: Option<Cloud>,
     /// the theme's accent colour: the stripe on every card
     color: u32,
+    /// while the PC is in use (AniBlox open, input in the last minutes): "silent" (no sound or
+    /// push in Discord), "skip" (nothing sent to Discord) or "normal"
+    at_pc: String,
 }
 
 /// What the settings page sees: no secrets.
@@ -105,6 +108,7 @@ pub struct View {
     pub games: Vec<WatchedGame>,
     pub cloud: bool,
     pub cloud_signin: bool,
+    pub at_pc: String,
 }
 
 fn path() -> std::path::PathBuf {
@@ -141,7 +145,61 @@ fn view(s: &Store) -> View {
         games: s.games.clone(),
         cloud: s.cloud.is_some(),
         cloud_signin: s.cloud.as_ref().map(|c| c.with_signin).unwrap_or(false),
+        at_pc: at_pc(s).to_string(),
     }
+}
+
+fn at_pc(s: &Store) -> &str {
+    match s.at_pc.as_str() {
+        "skip" | "normal" => s.at_pc.as_str(),
+        _ => "silent",
+    }
+}
+
+/// Someone is at this PC: a key or the mouse moved in the last 5 minutes.
+pub fn pc_in_use() -> bool {
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::System::SystemInformation::GetTickCount;
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+        let mut li = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+        if GetLastInputInfo(&mut li).as_bool() {
+            return GetTickCount().wrapping_sub(li.dwTime) < 5 * 60 * 1000;
+        }
+        true
+    }
+    #[cfg(not(windows))]
+    true
+}
+
+/// How a card goes out right now: None = not at all, Some(true) = without a sound or push.
+fn delivery() -> Option<bool> {
+    if !pc_in_use() {
+        return Some(false);
+    }
+    match at_pc(&load()) {
+        "skip" => None,
+        "normal" => Some(false),
+        _ => Some(true),
+    }
+}
+
+/// Discord's SUPPRESS_NOTIFICATIONS: the message arrives without a sound or a push.
+const SILENT: u64 = 1 << 12;
+
+#[tauri::command]
+pub async fn hooks_set_at_pc(mode: String) -> Res<View> {
+    let mut s = load();
+    s.at_pc = match mode.as_str() {
+        "skip" | "normal" => mode,
+        _ => "silent".into(),
+    };
+    save(&s)?;
+    if s.cloud.is_some() {
+        push_config(&s).await?;
+        let _ = heartbeat(&s, true).await;
+    }
+    Ok(view(&s))
 }
 
 #[tauri::command]
@@ -159,26 +217,43 @@ pub fn ru() -> bool {
 // ---------- Discord ----------
 
 async fn send(webhook: &str, embeds: Vec<Value>) -> Res<()> {
+    let Some(silent) = delivery() else { return Ok(()) };
+    send_as(webhook, embeds, silent).await
+}
+
+async fn send_as(webhook: &str, embeds: Vec<Value>, silent: bool) -> Res<()> {
     if webhook.is_empty() || embeds.is_empty() {
         return Ok(());
     }
     for chunk in embeds.chunks(10) {
-        post(webhook, json!({ "username": "AniBlox", "avatar_url": LOGO, "embeds": chunk }), false).await?;
+        let mut body = json!({ "username": "AniBlox", "avatar_url": LOGO, "embeds": chunk });
+        if silent {
+            body["flags"] = json!(SILENT);
+        }
+        post(webhook, body, false).await?;
     }
     Ok(())
 }
 
 /// One card with a link button under it. Discord lets plain webhooks send link buttons only
 /// with `with_components`; if it refuses, the card goes again with the link inside the text.
-async fn send_with_button(webhook: &str, mut embed: Value, label: &str, url: &str) -> Res<()> {
+async fn send_with_button(webhook: &str, embed: Value, label: &str, url: &str) -> Res<()> {
+    let Some(silent) = delivery() else { return Ok(()) };
+    send_with_button_as(webhook, embed, label, url, silent).await
+}
+
+async fn send_with_button_as(webhook: &str, mut embed: Value, label: &str, url: &str, silent: bool) -> Res<()> {
     let button = json!([{ "type": 1, "components": [{ "type": 2, "style": 5, "label": label, "url": url }] }]);
-    let body = json!({ "username": "AniBlox", "avatar_url": LOGO, "embeds": [embed.clone()], "components": button });
+    let mut body = json!({ "username": "AniBlox", "avatar_url": LOGO, "embeds": [embed.clone()], "components": button });
+    if silent {
+        body["flags"] = json!(SILENT);
+    }
     if post(webhook, body, true).await.is_ok() {
         return Ok(());
     }
     let text = embed["description"].as_str().unwrap_or("").to_string();
     embed["description"] = json!(if text.is_empty() { format!("[{label} →]({url})") } else { format!("{text}\n[{label} →]({url})") });
-    send(webhook, vec![embed]).await
+    send_as(webhook, vec![embed], silent).await
 }
 
 async fn post(webhook: &str, body: Value, components: bool) -> Res<()> {
@@ -280,7 +355,8 @@ pub async fn hooks_test() -> Res<()> {
     if let Some(img) = cover(place).await {
         e["image"] = json!({ "url": img });
     }
-    send_with_button(&hook, e, if ru() { "Открыть AniBlox" } else { "Open AniBlox" }, "https://github.com/Anidius2/AniBlox/releases/latest").await
+    // the test always goes out, with a sound
+    send_with_button_as(&hook, e, if ru() { "Открыть AniBlox" } else { "Open AniBlox" }, "https://github.com/Anidius2/AniBlox/releases/latest", false).await
 }
 
 fn now_iso() -> String {
@@ -495,10 +571,54 @@ async fn push_config(s: &Store) -> Res<()> {
         "people": s.people,
         "games": s.games,
         "color": if s.color == 0 { 0x5865f2 } else { s.color },
+        "atPc": at_pc(s),
         "logo": LOGO,
         "wish": crate::wishlist::load().iter().map(|w| json!({ "id": w.item.id, "kind": w.item.kind, "name": w.item.name, "icon": w.item.icon, "target": w.target })).collect::<Vec<_>>(),
     });
     kv_put(&token, c, "config", cfg.to_string()).await
+}
+
+/// Tells the cloud whether someone is at this PC (KV "pc": {"until": ms}). Written only when it
+/// changes and every 10 minutes while in use: the free plan allows 1000 KV writes a day.
+async fn heartbeat(s: &Store, in_use: bool) -> Res<()> {
+    let c = s.cloud.as_ref().ok_or("Облако не подключено")?;
+    let token = open(&c.token).ok_or("Токен Cloudflare не читается")?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    // in use: counts as at the PC for 12 more minutes (the next heartbeat comes in 10)
+    let until = if in_use { now + 12 * 60 * 1000 } else { 0 };
+    kv_put(&token, c, "pc", json!({ "until": until }).to_string()).await
+}
+
+/// While AniBlox runs: keeps the cloud's "someone is at the PC" mark fresh.
+fn watch_pc() {
+    tauri::async_runtime::spawn(async {
+        let mut last: Option<bool> = None;
+        let mut since = std::time::Instant::now();
+        loop {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            let s = load();
+            if s.cloud.is_none() || at_pc(&s) == "normal" {
+                last = None;
+                continue;
+            }
+            let now = pc_in_use();
+            if last != Some(now) || (now && since.elapsed() > Duration::from_secs(600)) {
+                if heartbeat(&s, now).await.is_ok() {
+                    last = Some(now);
+                    since = std::time::Instant::now();
+                }
+            }
+        }
+    });
+}
+
+/// AniBlox is closing: the PC no longer counts as in use for the cloud.
+pub fn pc_left() {
+    let s = load();
+    if s.cloud.is_none() {
+        return;
+    }
+    let _ = tauri::async_runtime::block_on(async { tokio::time::timeout(Duration::from_secs(3), heartbeat(&s, false)).await });
 }
 
 /// Uploads the script with fresh secrets; with `signin` also the encrypted sign-in.
@@ -653,6 +773,7 @@ pub async fn cloud_disconnect() -> Res<View> {
 /// the cloud gets the new one, encrypted with a new key.
 pub fn start(app: &tauri::AppHandle) {
     let _ = APP.set(app.clone());
+    watch_pc();
     tauri::async_runtime::spawn(async {
         tokio::time::sleep(Duration::from_secs(20)).await;
         loop {

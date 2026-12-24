@@ -94,12 +94,23 @@ export function DiscordHooks() {
               <Toggle on={!!v.events[k]} label={label} onChange={(on) => ev(k, on)} />
             </div>
           ))}
+          <div className="setting">
+            <div className="setting__text">
+              <span className="strong">{L("Когда компьютер используется", "While the PC is in use")}</span>
+              <span className="muted small">{L("AniBlox открыт, и за последние 5 минут было движение мыши или нажатие клавиши. Уведомления в Windows приходят как обычно.", "AniBlox is open and the mouse or keyboard was used in the last 5 minutes. Windows notifications come as usual.")}</span>
+            </div>
+            <div className="seg">
+              {([["silent", L("Без звука", "Silent")], ["skip", L("Не отправлять", "Don't send")], ["normal", L("Как обычно", "As usual")]] as const).map(([mode, text]) => (
+                <button key={mode} className={`seg__btn ${v.atPc === mode ? "seg__btn--on" : ""}`} onClick={() => void api.hooksSetAtPc(mode).then(setV).catch(fail)}>{text}</button>
+              ))}
+            </div>
+          </div>
         </section>
       )}
 
       {v.hasWebhook && (v.people.length > 0 || v.games.length > 0) && (
         <section className="tile hk">
-          <h2 className="tile__title"><Icon name="search" size={17} /> {L("Слежу", "Watching")}</h2>
+          <h2 className="tile__title"><Icon name="search" size={17} /> {L("Отслеживаются", "Watching")}</h2>
           {v.people.map((p) => (
             <div key={p.id} className="setting">
               <span className="strong grow ellipsis"><Icon name="user" size={14} /> {p.name}</span>

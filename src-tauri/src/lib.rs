@@ -252,6 +252,7 @@ pub fn run() {
             hooks::hooks_set_webhook,
             hooks::hooks_test,
             hooks::hooks_set,
+            hooks::hooks_set_at_pc,
             hooks::cloud_connect,
             hooks::cloud_disconnect,
             hooks::cloud_set_signin,
@@ -309,6 +310,7 @@ pub fn run() {
     app.run(|app, event| {
         if let RunEvent::Exit = event {
             studio::shutdown();
+            hooks::pc_left();
         }
         // closing the last window doesn't quit while Roblox is starting or running
         if let RunEvent::ExitRequested { code: None, api, .. } = event {

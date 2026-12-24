@@ -36,6 +36,8 @@ async function twice(env) {
   requests = 0;
   const mem = {
     cfg: (await env.KV.get("config", "json")) || {},
+    // someone is at the PC with AniBlox open (AniBlox keeps "until" fresh while the PC is in use)
+    pc: (await env.KV.get("pc", "json")) || {},
     state: (await env.KV.get("state", "json")) || {},
     cookie: undefined,
   };
@@ -123,7 +125,11 @@ async function run(env, mem) {
     } catch {}
   }
 
-  if (out.length) await post(env.WEBHOOK, out);
+  if (out.length) {
+    // at the PC the cards come quietly, or not at all, as the player chose
+    const atPc = (mem.pc.until || 0) > Date.now() ? cfg.atPc || "silent" : "normal";
+    if (atPc !== "skip") await post(env.WEBHOOK, out, atPc === "silent");
+  }
 }
 
 // ---------- Roblox ----------
@@ -387,9 +393,10 @@ async function wishlist(list, state, out, T) {
 
 // ---------- Discord ----------
 
-async function post(webhook, items) {
+async function post(webhook, items, silent) {
   if (!webhook) return;
-  const who = () => ({ username: "AniBlox", avatar_url: STYLE.logo || undefined });
+  // flags 4096 (SUPPRESS_NOTIFICATIONS): the message arrives without a sound or a push
+  const who = () => ({ username: "AniBlox", avatar_url: STYLE.logo || undefined, ...(silent ? { flags: 4096 } : {}) });
   const send = (body, components) =>
     (requests++, fetch)(webhook + (components ? (webhook.includes("?") ? "&" : "?") + "with_components=true" : ""), {
       method: "POST",

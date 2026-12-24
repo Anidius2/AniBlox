@@ -245,6 +245,8 @@ export interface HooksView {
   games: { universeId: number; placeId: number; name: string; players: number }[];
   cloud: boolean;
   cloudSignin: boolean;
+  /** while the PC is in use: "silent" | "skip" | "normal" */
+  atPc: "silent" | "skip" | "normal";
 }
 
 export interface Look {
@@ -554,6 +556,7 @@ export const api = {
   hooksGet: () => invoke<HooksView>("hooks_get"),
   hooksSetWebhook: (url: string) => invoke<HooksView>("hooks_set_webhook", { url }),
   hooksTest: () => invoke<void>("hooks_test"),
+  hooksSetAtPc: (mode: HooksView["atPc"]) => invoke<HooksView>("hooks_set_at_pc", { mode }),
   hooksSet: (events: HookEvents, people: HooksView["people"], games: HooksView["games"]) => invoke<HooksView>("hooks_set", { events, people, games }),
   cloudConnect: (token: string, signin: boolean) => invoke<HooksView>("cloud_connect", { token, signin }),
   cloudDisconnect: () => invoke<HooksView>("cloud_disconnect"),
