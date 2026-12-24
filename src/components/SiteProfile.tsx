@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type SiteStatus } from "../api";
 import { useStore } from "../store";
-import { Icon } from "./Icon";
 
 /** Settings → Profile: the account proved on aniblox.pages.dev (needed for kept look pictures
  *  and, next, the public profile page). */
@@ -35,7 +34,7 @@ export function SiteProfile() {
               : L("Подтверждение: на несколько секунд в описание профиля Roblox добавляется код, сайт его проверяет, затем описание возвращается прежним. Вход в Roblox не передаётся.", "Confirmation: a code is added to the Roblox profile's description for a few seconds, the site checks it, then the description is restored. The Roblox sign-in is never sent.")}</span>
         </div>
         {st?.signedIn && !st.verified && (
-          <button className="btn" disabled={busy} onClick={() => void verify()}>{busy ? <span className="dots" /> : <><Icon name="check" size={15} /> {L("Подтвердить", "Confirm")}</>}</button>
+          <button className="btn" disabled={busy} onClick={() => void verify()}>{busy ? <span className="dots" /> : L("Подтвердить", "Confirm")}</button>
         )}
         {st?.verified && (
           <button className="btn btn--ghost" onClick={() => void api.siteForget().then(setSt).catch(fail)}>{L("Отвязать", "Unlink")}</button>
