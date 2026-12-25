@@ -15,8 +15,19 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 const LABEL: &str = "overlay";
-const W: f64 = 230.0;
-const H: f64 = 120.0;
+const W: f64 = 160.0;
+const H: f64 = 70.0;
+/// room around the panel inside its window (CSS pixels), for the outline of its text
+const PAD: f64 = 6.0;
+
+/// The panel's own size as the page measured it (turned and scaled), in CSS pixels.
+static BOX: std::sync::Mutex<(f64, f64)> = std::sync::Mutex::new((W, H));
+/// While the panel is being moved in the game: the Roblox window's area it covers.
+static EDIT: std::sync::Mutex<Option<(i32, i32, i32, i32)>> = std::sync::Mutex::new(None);
+/// The place the panel was moved to, saved when moving ends: centre x, y (0…1), size, turn.
+static PENDING: std::sync::Mutex<Option<(f64, f64, f64, f64)>> = std::sync::Mutex::new(None);
+/// The Roblox window last seen in front (for moving the panel from the launcher).
+static LAST_AREA: std::sync::Mutex<Option<(i32, i32, i32, i32)>> = std::sync::Mutex::new(None);
 
 fn task_name() -> &'static str {
     if crate::util::TEST { "AniBlox Test FPS" } else { "AniBlox FPS" }
@@ -48,6 +59,8 @@ struct OverlayData {
     show_ping: bool,
     show_server: bool,
     corner: String,
+    scale: f64,
+    rot: f64,
     /// the FPS helper isn't set up (the panel says where to turn it on)
     fps_missing: bool,
 }
@@ -228,35 +241,175 @@ fn roblox_area() -> Option<(i32, i32, i32, i32)> {
     None
 }
 
-/// Makes the panel ignore the mouse and never take focus from the game.
-#[cfg(windows)]
-fn no_focus(w: &tauri::WebviewWindow) {
-    use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT};
-    let _ = w.set_ignore_cursor_events(true);
+/// Normally the panel ignores the mouse and never takes focus from the game; while it is being
+/// moved it takes both.
+fn clickthrough(w: &tauri::WebviewWindow, on: bool) {
+    let _ = w.set_ignore_cursor_events(on);
+    #[cfg(windows)]
     if let Ok(h) = w.hwnd() {
+        use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT};
         let hwnd = windows::Win32::Foundation::HWND(h.0);
+        let quiet = (WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0) as isize;
         unsafe {
-            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | (WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0 | WS_EX_TOOLWINDOW.0) as isize);
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) | WS_EX_TOOLWINDOW.0 as isize;
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, if on { ex | quiet } else { ex & !quiet });
         }
     }
 }
 
-fn place(w: &tauri::WebviewWindow, area: (i32, i32, i32, i32), corner: &str) {
-    // the panel grows on a big screen like the launcher does
-    let scale = w.scale_factor().unwrap_or(1.0) * crate::ui::grow(w.app_handle());
-    let (pw, ph) = ((W * scale) as i32, (H * scale) as i32);
-    let m = (12.0 * scale) as i32;
-    let (x, y, aw, ah) = area;
-    let px = if corner.ends_with('l') { x + m } else { x + aw - pw - m };
-    let py = if corner.starts_with('b') { y + ah - ph - m } else { y + m };
-    let _ = w.set_position(tauri::PhysicalPosition::new(px, py));
+fn set_rect(w: &tauri::WebviewWindow, x: i32, y: i32, pw: i32, ph: i32) {
+    if w.inner_size().ok().map(|s| (s.width as i32, s.height as i32)) != Some((pw, ph)) {
+        let _ = w.set_size(tauri::PhysicalSize::new(pw.max(1) as u32, ph.max(1) as u32));
+    }
+    if w.outer_position().ok().map(|p| (p.x, p.y)) != Some((x, y)) {
+        let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
+    }
 }
 
-/// The server's FPS and average ping from Roblox's public list (up to 5 pages searched).
+/// The panel's window: as big as the panel, where the player put it (or in a corner).
+fn place(w: &tauri::WebviewWindow, area: (i32, i32, i32, i32), s: &crate::settings::OverlaySettings) {
+    // the panel grows on a big screen like the launcher does
+    let k = w.scale_factor().unwrap_or(1.0) * crate::ui::grow(w.app_handle());
+    let (bw, bh) = *BOX.lock().unwrap_or_else(|e| e.into_inner());
+    let (pw, ph) = (((bw + PAD * 2.0) * k).ceil() as i32, ((bh + PAD * 2.0) * k).ceil() as i32);
+    let (x, y, aw, ah) = area;
+    let fit = |v: i32, lo: i32, len: i32, size: i32| v.min(lo + len - size).max(lo);
+    let (px, py) = if s.x >= 0.0 && s.y >= 0.0 {
+        let cx = x + (s.x * aw as f64) as i32;
+        let cy = y + (s.y * ah as f64) as i32;
+        (fit(cx - pw / 2, x, aw, pw), fit(cy - ph / 2, y, ah, ph))
+    } else {
+        let m = (6.0 * k) as i32;
+        let px = if s.corner.ends_with('l') { x + m } else { x + aw - pw - m };
+        let py = if s.corner.starts_with('b') { y + ah - ph - m } else { y + m };
+        (px, py)
+    };
+    set_rect(w, px, py, pw, ph);
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct EditState {
+    on: bool,
+    x: f64,
+    y: f64,
+    scale: f64,
+    rot: f64,
+}
+
+/// The hotkey (Alt+O) or the launcher's button: starts moving the panel in the game, or ends it.
+pub fn toggle_edit(app: &AppHandle) {
+    if EDIT.lock().map(|e| e.is_some()).unwrap_or(false) {
+        finish_edit(app);
+    } else {
+        start_edit(app);
+    }
+}
+
+fn start_edit(app: &AppHandle) {
+    let ru = app.state::<SettingsStore>().get().is_ru();
+    let s = app.state::<SettingsStore>().get().overlay;
+    if !s.on {
+        crate::notify::info(app, if ru { "Оверлей выключен: Настройки → Оверлей" } else { "The overlay is off: Settings → Overlay" }.to_string());
+        return;
+    }
+    let area = roblox_area().or_else(|| *LAST_AREA.lock().unwrap_or_else(|e| e.into_inner()));
+    let (Some(area), Some(w)) = (area.filter(|_| crate::procs::roblox_running()), app.get_webview_window(LABEL)) else {
+        crate::notify::info(app, if ru { "Оверлей настраивается в игре: сначала зайдите в игру" } else { "The overlay is set up in a game: join one first" }.to_string());
+        return;
+    };
+    // where the panel stands now, as a share of the game window
+    let (x, y, aw, ah) = area;
+    let (cx, cy) = match (w.outer_position(), w.inner_size()) {
+        (Ok(p), Ok(z)) => ((p.x + z.width as i32 / 2 - x) as f64 / aw.max(1) as f64, (p.y + z.height as i32 / 2 - y) as f64 / ah.max(1) as f64),
+        _ => (0.85, 0.1),
+    };
+    if let Ok(mut e) = EDIT.lock() {
+        *e = Some(area);
+    }
+    if let Ok(mut p) = PENDING.lock() {
+        *p = None;
+    }
+    set_rect(&w, x, y, aw, ah);
+    clickthrough(&w, false);
+    let _ = w.show();
+    let _ = w.set_focus();
+    let _ = app.emit_to(LABEL, "overlay:edit", EditState { on: true, x: cx.clamp(0.0, 1.0), y: cy.clamp(0.0, 1.0), scale: s.scale, rot: s.rot });
+}
+
+fn finish_edit(app: &AppHandle) {
+    if EDIT.lock().map(|e| e.is_none()).unwrap_or(true) {
+        return;
+    }
+    // the dark layer and the frame fold away first (always called off the main thread)
+    let _ = app.emit_to(LABEL, "overlay:leave", ());
+    std::thread::sleep(Duration::from_millis(220));
+    let was = EDIT.lock().map(|mut e| e.take()).unwrap_or(None);
+    if was.is_none() {
+        return;
+    }
+    let moved = PENDING.lock().map(|mut p| p.take()).unwrap_or(None);
+    let store = app.state::<SettingsStore>();
+    let mut s = store.get().overlay;
+    if let Some((x, y, scale, rot)) = moved {
+        s.x = x.clamp(0.0, 1.0);
+        s.y = y.clamp(0.0, 1.0);
+        s.scale = scale.clamp(0.5, 3.0);
+        s.rot = rot;
+        if let Ok(v) = serde_json::to_value(&s) {
+            let _ = store.patch(serde_json::json!({ "overlay": v }));
+        }
+        // the launcher's settings page shows the new place (and doesn't write the old one back)
+        let _ = app.emit("settings:reload", ());
+    }
+    let _ = app.emit_to(LABEL, "overlay:edit", EditState { on: false, x: s.x, y: s.y, scale: s.scale, rot: s.rot });
+    if let Some(w) = app.get_webview_window(LABEL) {
+        clickthrough(&w, true);
+        // straight back to the panel's own size, not a moment later
+        if let Some(area) = was {
+            place(&w, area, &s);
+        }
+    }
+    // the game gets the keyboard back
+    if let Some(pid) = crate::procs::roblox_pids().into_iter().next() {
+        crate::procs::bring_to_front(pid);
+    }
+}
+
+/// The page measured the panel (after a turn or a new size): its window follows.
+#[tauri::command]
+pub fn overlay_box(w: f64, h: f64) {
+    if w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0 {
+        if let Ok(mut b) = BOX.lock() {
+            *b = (w.min(2000.0), h.min(2000.0));
+        }
+    }
+}
+
+/// The panel was dragged, resized or turned in the game (kept when moving ends).
+#[tauri::command]
+pub fn overlay_edit_move(x: f64, y: f64, scale: f64, rot: f64) {
+    if [x, y, scale, rot].iter().all(|v| v.is_finite()) {
+        if let Ok(mut p) = PENDING.lock() {
+            *p = Some((x, y, scale, rot));
+        }
+    }
+}
+
+/// "Done" / Esc in the game, or the launcher's "Set up in the game" button.
+#[tauri::command]
+pub async fn overlay_edit(app: AppHandle, on: bool) {
+    let editing = EDIT.lock().map(|e| e.is_some()).unwrap_or(false);
+    if on != editing {
+        let _ = tauri::async_runtime::spawn_blocking(move || toggle_edit(&app)).await;
+    }
+}
+
+/// The server's FPS and average ping from Roblox's public list (up to 10 pages searched:
+/// a big game has thousands of servers, and a server further down isn't found).
 async fn server_state(place: u64, job: &str) -> Option<(f64, u32)> {
     let mut cursor = String::new();
-    for _ in 0..5 {
+    for _ in 0..10 {
         let url = format!("https://games.roblox.com/v1/games/{place}/servers/Public?limit=100{}", if cursor.is_empty() { String::new() } else { format!("&cursor={cursor}") });
         let v = crate::auth::get_json(&url).await.ok()?;
         if let Some(s) = v["data"].as_array()?.iter().find(|s| s["id"].as_str() == Some(job)) {
@@ -274,6 +427,8 @@ pub fn start(app: &AppHandle) {
         let mut data = OverlayData::default();
         let mut last_ping = Instant::now() - Duration::from_secs(60);
         let mut last_server = Instant::now() - Duration::from_secs(600);
+        // the server wasn't in the public list this many times: not searched again on this server
+        let mut server_misses = 0u32;
         let mut last_run = Instant::now() - Duration::from_secs(600);
         let mut helper_ready: Option<bool> = None;
         let mut job = String::new();
@@ -281,7 +436,22 @@ pub fn start(app: &AppHandle) {
             tokio::time::sleep(Duration::from_secs(1)).await;
             let s = app.state::<SettingsStore>().get().overlay;
             let session = app.state::<crate::activity::ActivityHub>().session();
-            let area = if s.on && session.status == "playing" { roblox_area() } else { None };
+            let editing = *EDIT.lock().unwrap_or_else(|e| e.into_inner());
+            if editing.is_some() && (!s.on || !crate::procs::roblox_running()) {
+                let a = app.clone();
+                let _ = tokio::task::spawn_blocking(move || finish_edit(&a)).await;
+                continue;
+            }
+            let area = match editing {
+                Some(a) => Some(a),
+                None if s.on && session.status == "playing" => roblox_area(),
+                None => None,
+            };
+            if editing.is_none() && area.is_some() {
+                if let Ok(mut l) = LAST_AREA.lock() {
+                    *l = area;
+                }
+            }
             let Some(area) = area else {
                 if let Some(w) = app.get_webview_window(LABEL) {
                     if !s.on {
@@ -296,22 +466,28 @@ pub fn start(app: &AppHandle) {
                 job = session.job_id.clone();
                 data = OverlayData::default();
                 last_server = Instant::now() - Duration::from_secs(600);
+                server_misses = 0;
             }
             data.show_fps = s.fps;
             data.show_ping = s.ping;
             data.show_server = s.server;
             data.corner = s.corner.clone();
+            data.scale = s.scale;
+            data.rot = s.rot;
 
             if s.ping && !session.server_ip.is_empty() && last_ping.elapsed() > Duration::from_secs(2) {
                 last_ping = Instant::now();
                 let ip = session.server_ip.clone();
                 data.ping = tokio::task::spawn_blocking(move || crate::servers::icmp_ping(&ip)).await.ok().flatten();
             }
-            if s.server && session.place_id > 0 && !job.is_empty() && last_server.elapsed() > Duration::from_secs(60) {
+            if s.server && session.place_id > 0 && !job.is_empty() && server_misses < 3 && last_server.elapsed() > Duration::from_secs(60) {
                 last_server = Instant::now();
                 if let Some((f, p)) = server_state(session.place_id, &job).await {
+                    server_misses = 0;
                     data.server_fps = Some(f);
                     data.server_ping = Some(p);
+                } else {
+                    server_misses += 1;
                 }
             }
             if s.fps {
@@ -349,8 +525,7 @@ pub fn start(app: &AppHandle) {
                     match built {
                         Ok(w) => {
                             let _ = w.set_zoom(crate::ui::grow(&app));
-                            #[cfg(windows)]
-                            no_focus(&w);
+                            clickthrough(&w, true);
                             w
                         }
                         Err(e) => {
@@ -360,7 +535,9 @@ pub fn start(app: &AppHandle) {
                     }
                 }
             };
-            place(&w, area, &s.corner);
+            if editing.is_none() {
+                place(&w, area, &s);
+            }
             if !w.is_visible().unwrap_or(false) {
                 let _ = w.show();
             }

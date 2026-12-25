@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
 
 /// Every action with its default keys; the order is the order in settings.
-pub const ACTIONS: [(&str, &str); 8] = [
+pub const ACTIONS: [(&str, &str); 9] = [
     ("rejoin", "Ctrl+Alt+R"),
     ("hop", "Ctrl+Alt+N"),
     ("friend", "Ctrl+Alt+J"),
@@ -17,6 +17,7 @@ pub const ACTIONS: [(&str, &str); 8] = [
     ("window", "Ctrl+Alt+A"),
     ("kill", "Ctrl+Alt+Q"),
     ("studio", "Ctrl+Alt+S"),
+    ("overlay", "Alt+O"),
 ];
 
 pub fn defaults() -> BTreeMap<String, String> {
@@ -120,6 +121,7 @@ fn run(app: &AppHandle, action: &str) {
     let tr = |r: &str, e: &str| if ru(app) { r.to_string() } else { e.to_string() };
     match action {
         "rejoin" | "hop" | "kill" => crate::tray::action(app, action),
+        "overlay" => crate::overlay::toggle_edit(app),
         "studio" => match crate::studio::open_last() {
             Ok(name) => crate::notify::info(app, tr(&format!("Открываю в Studio: {name}"), &format!("Opening in Studio: {name}"))),
             Err(e) => crate::notify::info(app, tr(&e, "Nothing was opened in Studio yet")),

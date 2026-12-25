@@ -115,8 +115,8 @@ export function SiteProfile() {
               <div className="setting setting--col">
                 <span className="strong">{L("Фон страницы", "Page background")}</span>
                 <div className="pbgs">
-                  {BGS.map((b) => (
-                    <button key={b.id} className={`pbgs__b ${p.bg === b.id ? "pbgs__b--on" : ""}`} style={{ background: b.css }} onClick={() => change({ bg: b.id })}
+                  {BGS.map((b, i) => (
+                    <button key={b.id} className={`pbgs__b ${p.bg === b.id ? "pbgs__b--on" : ""}`} style={{ background: b.css, ["--i" as string]: i }} onClick={() => change({ bg: b.id })}
                       aria-pressed={p.bg === b.id}><span>{L(b.ru, b.en)}</span></button>
                   ))}
                 </div>

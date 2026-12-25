@@ -12,6 +12,9 @@ export function OverlaySettingsTile() {
   useEffect(() => void api.overlayFpsStatus().then((s) => setHelper(s.ready)).catch(() => setHelper(false)), []);
   const o = settings?.overlay;
   if (!o) return null;
+  // moved by hand in the game: the corner buttons then put it back into a corner
+  const custom = o.x >= 0 && o.y >= 0;
+  const keys = settings?.hotkeys?.overlay || "Alt+O";
   const set = (patch: Partial<OverlaySettings>) => void update({ overlay: { ...o, ...patch } }, { label: L("Оверлей", "Overlay") });
 
   const setup = async () => {
@@ -39,7 +42,7 @@ export function OverlaySettingsTile() {
 
   const rows: [keyof OverlaySettings, string, string][] = [
     ["ping", L("Пинг до сервера", "Ping to the server"), L("Измеряется AniBlox до адреса сервера. Близок к пингу Roblox, но не равен ему: Roblox меряет по своему протоколу.", "Measured by AniBlox to the server's address. Close to Roblox's own ping, not the same: Roblox measures over its own protocol.")],
-    ["server", L("Состояние сервера", "Server state"), L("FPS сервера и средний пинг игроков на нём, по данным Roblox. Обновляется раз в минуту.", "The server's FPS and its players' average ping, as Roblox reports them. Updated once a minute.")],
+    ["server", L("Состояние сервера", "Server state"), L("FPS сервера и средний пинг игроков на нём, по данным Roblox. Обновляется раз в минуту. В больших играх сервер может не найтись в списке Roblox — тогда строка не показывается.", "The server's FPS and its players' average ping, as Roblox reports them. Updated once a minute. In big games the server may be missing from Roblox's list; the row is hidden then.")],
   ];
   const corners: [OverlaySettings["corner"], string][] = [["tl", L("Слева сверху", "Top left")], ["tr", L("Справа сверху", "Top right")], ["bl", L("Слева снизу", "Bottom left")], ["br", L("Справа снизу", "Bottom right")]];
 
@@ -48,7 +51,7 @@ export function OverlaySettingsTile() {
       <div className="setting">
         <div className="setting__text">
           <span className="strong">{L("Оверлей в игре", "In-game overlay")}</span>
-          <span className="muted small">{L("Маленькая панель в углу окна Roblox. Это отдельное окно поверх игры: в Roblox ничего не внедряется, мышь и клавиатуру панель не перехватывает.", "A small panel in a corner of the Roblox window. It is a separate window over the game: nothing is injected into Roblox, and the panel doesn't take the mouse or keyboard.")}</span>
+          <span className="muted small">{L("Цифры поверх окна Roblox. Это отдельное окно поверх игры: в Roblox ничего не внедряется, мышь и клавиатуру панель не перехватывает — только пока её двигают.", "Numbers over the Roblox window. It is a separate window over the game: nothing is injected into Roblox, and the panel doesn't take the mouse or keyboard, only while it is being moved.")}</span>
         </div>
         <Toggle on={o.on} label="overlay" onChange={(v) => set({ on: v })} />
       </div>
@@ -89,10 +92,23 @@ export function OverlaySettingsTile() {
             </div>
           ))}
           <div className="setting">
+            <div className="setting__text">
+              <span className="strong">{L("Положение", "Position")}</span>
+              <span className="muted small">
+                {L(`Панель можно перетащить, изменить её размер и повернуть прямо в игре: ${keys}. Игра затемняется, панель обводится рамкой. Esc — готово.`, `The panel can be dragged, resized and turned right in the game: ${keys}. The game darkens and the panel gets a frame. Esc when done.`)}
+                {custom && ` ${L("Сейчас панель стоит там, куда её перенесли.", "The panel is where it was moved to now.")}`}
+              </span>
+            </div>
+            <div className="pf-acts">
+              <button className="btn btn--small" onClick={() => void api.overlayEdit(true).catch(fail)}>{L("Настроить в игре", "Set up in the game")}</button>
+              {(custom || o.scale !== 1 || o.rot !== 0) && <button className="btn btn--small btn--ghost" onClick={() => set({ x: -1, y: -1, scale: 1, rot: 0 })}>{L("Вернуть в угол", "Back to the corner")}</button>}
+            </div>
+          </div>
+          <div className="setting">
             <span className="strong">{L("Угол", "Corner")}</span>
             <div className="seg">
               {corners.map(([c, label]) => (
-                <button key={c} className={`seg__btn ${o.corner === c ? "seg__btn--on" : ""}`} onClick={() => set({ corner: c })}>{label}</button>
+                <button key={c} className={`seg__btn ${!custom && o.corner === c ? "seg__btn--on" : ""}`} onClick={() => set({ corner: c, x: -1, y: -1 })}>{label}</button>
               ))}
             </div>
           </div>

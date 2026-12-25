@@ -169,6 +169,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             ui::window_bg,
+            overlay::overlay_box,
+            overlay::overlay_edit_move,
+            overlay::overlay_edit,
             site::site_status,
             overlay::overlay_fps_status,
             overlay::overlay_fps_setup,

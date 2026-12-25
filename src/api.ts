@@ -124,7 +124,7 @@ export interface ThemeSettings {
 }
 
 /** The in-game overlay. */
-export interface OverlaySettings { on: boolean; fps: boolean; ping: boolean; server: boolean; corner: "tl" | "tr" | "bl" | "br" }
+export interface OverlaySettings { on: boolean; fps: boolean; ping: boolean; server: boolean; corner: "tl" | "tr" | "bl" | "br"; x: number; y: number; scale: number; rot: number }
 
 /** The public profile page on aniblox.pages.dev/u/<name>. */
 export interface ProfileSettings { public: boolean; hours: boolean; top: boolean; recent: boolean; favs: boolean; bg: string }
@@ -570,6 +570,9 @@ export const api = {
   avatarForGame: (placeId: number, game: string, outfit: string | null) => invoke<Wardrobe>("avatar_for_game", { placeId, game, outfit }),
   avatarOwned: (assetIds: number[]) => invoke<number[]>("avatar_owned", { assetIds }),
   overlayFpsStatus: () => invoke<{ ready: boolean }>("overlay_fps_status"),
+  overlayBox: (w: number, h: number) => invoke<void>("overlay_box", { w, h }),
+  overlayEditMove: (x: number, y: number, scale: number, rot: number) => invoke<void>("overlay_edit_move", { x, y, scale, rot }),
+  overlayEdit: (on: boolean) => invoke<void>("overlay_edit", { on }),
   overlayFpsSetup: () => invoke<{ ready: boolean }>("overlay_fps_setup"),
   overlayFpsRemove: () => invoke<{ ready: boolean }>("overlay_fps_remove"),
   siteStatus: () => invoke<SiteStatus>("site_status"),

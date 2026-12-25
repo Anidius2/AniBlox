@@ -117,11 +117,18 @@ pub struct OverlaySettings {
     pub server: bool,
     /// "tl" | "tr" | "bl" | "br"
     pub corner: String,
+    /// where the panel was put by hand in the game (its centre, 0…1 of the Roblox window);
+    /// below 0: it stands in `corner`
+    pub x: f64,
+    pub y: f64,
+    /// the panel's size (1 = normal) and turn in degrees, set in the game too
+    pub scale: f64,
+    pub rot: f64,
 }
 
 impl Default for OverlaySettings {
     fn default() -> Self {
-        Self { on: false, fps: true, ping: true, server: true, corner: "tr".into() }
+        Self { on: false, fps: true, ping: true, server: false, corner: "tr".into(), x: -1.0, y: -1.0, scale: 1.0, rot: 0.0 }
     }
 }
 

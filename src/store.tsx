@@ -254,6 +254,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const offAcc = listen<Account | null>("account", (e) => setAccount(e.payload));
     // the tray can switch the mode too
     const offMode = listen("mode", () => void api.getSettings().then(setSettings).catch(() => {}));
+    // settings changed outside this window (the overlay moved in the game)
+    const offReload = listen("settings:reload", () => void api.getSettings().then(setSettings).catch(() => {}));
     // a link from the site: a catalog mod in view, or a shared mod set over the Mods page
     const showMod = (link: string | null) => {
       if (!link) return;
@@ -281,6 +283,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       void off.then((f) => f());
       void offAcc.then((f) => f());
       void offMode.then((f) => f());
+      void offReload.then((f) => f());
       void offMod.then((f) => f());
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onShow);

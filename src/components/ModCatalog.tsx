@@ -163,8 +163,8 @@ export function ModCatalog({ m, set }: { m: ModSettings; set: (patch: Partial<Mo
       <p className="muted small">{L("Включённые моды действуют в текущем наборе. Свои файлы из папки модов ложатся поверх модов каталога.", "Mods that are on apply to the current set. Your own files from the mods folder go over catalog mods.")}</p>
       {filters.length > 2 && (
         <div className="cat__filters" role="tablist">
-          {filters.map((f) => (
-            <button key={f} role="tab" aria-selected={filter === f} className={`cat__f ${filter === f ? "cat__f--on" : ""}`} onClick={() => { setFilter(f); setAll(false); }}>{filterName(f, ru)}</button>
+          {filters.map((f, i) => (
+            <button key={f} role="tab" aria-selected={filter === f} style={{ ["--i" as string]: i }} className={`cat__f ${filter === f ? "cat__f--on" : ""}`} onClick={() => { setFilter(f); setAll(false); }}>{filterName(f, ru)}</button>
           ))}
         </div>
       )}
