@@ -41,6 +41,9 @@ winreg = "0.55"
 drag = "2"
 # the in-game FPS counter: frames counted from Windows' own event tracing (no access to Roblox itself)
 ferrisetw = "1.2"
+# a hidden or minimized launcher stops drawing and gives memory back (same versions Tauri uses)
+webview2-com = "0.39"
+windows-core = "0.62"
 windows = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_System_Diagnostics_ToolHelp",

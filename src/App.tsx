@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useLayoutEffect, useRef, useState } from "react";
 import { DragGhost } from "./drag";
 import { FolderView } from "./pages/Folders";
 import { openPalette, Palette } from "./components/Palette";
@@ -15,15 +15,39 @@ import { Icon } from "./components/Icon";
 import { Blocks, Brandmark } from "./components/Blocks";
 import type { Key } from "./i18n";
 import { Home } from "./pages/Home";
-import { Games } from "./pages/Games";
-import { FastFlags } from "./pages/FastFlags";
-import { SettingsPage } from "./pages/Settings";
-import { Mods } from "./pages/Mods";
-import { Activity } from "./pages/Activity";
-import { Projects } from "./pages/StudioProjects";
-import { Plugins, Safety, StudioActivity, Tools } from "./pages/StudioMore";
-import { People } from "./pages/People";
-import { AvatarEditor } from "./pages/Avatar";
+// the start page comes with the launcher; the rest load just after it, while nobody is clicking yet
+const parts = {
+  games: () => import("./pages/Games"),
+  flags: () => import("./pages/FastFlags"),
+  settings: () => import("./pages/Settings"),
+  mods: () => import("./pages/Mods"),
+  activity: () => import("./pages/Activity"),
+  projects: () => import("./pages/StudioProjects"),
+  more: () => import("./pages/StudioMore"),
+  people: () => import("./pages/People"),
+  avatar: () => import("./pages/Avatar"),
+};
+const Games = lazy(() => parts.games().then((m) => ({ default: m.Games })));
+const FastFlags = lazy(() => parts.flags().then((m) => ({ default: m.FastFlags })));
+const SettingsPage = lazy(() => parts.settings().then((m) => ({ default: m.SettingsPage })));
+const Mods = lazy(() => parts.mods().then((m) => ({ default: m.Mods })));
+const Activity = lazy(() => parts.activity().then((m) => ({ default: m.Activity })));
+const Projects = lazy(() => parts.projects().then((m) => ({ default: m.Projects })));
+const Plugins = lazy(() => parts.more().then((m) => ({ default: m.Plugins })));
+const Safety = lazy(() => parts.more().then((m) => ({ default: m.Safety })));
+const Tools = lazy(() => parts.more().then((m) => ({ default: m.Tools })));
+const StudioActivity = lazy(() => parts.more().then((m) => ({ default: m.StudioActivity })));
+const People = lazy(() => parts.people().then((m) => ({ default: m.People })));
+const AvatarEditor = lazy(() => parts.avatar().then((m) => ({ default: m.AvatarEditor })));
+
+/** After the first frame, the other pages are read in the background, so opening one is instant. */
+function usePreload() {
+  useEffect(() => {
+    const idle = (window as { requestIdleCallback?: (f: () => void) => number }).requestIdleCallback ?? ((f: () => void) => window.setTimeout(f, 1200));
+    const id = window.setTimeout(() => idle(() => Object.values(parts).forEach((p) => void p().catch(() => {}))), 600);
+    return () => window.clearTimeout(id);
+  }, []);
+}
 import { useOutsideClose, usePresence } from "./presence";
 
 const tabs: Array<{ page: Page; icon: string; key: Key }> = [
@@ -445,6 +469,7 @@ function useModeSwap(mode: string): boolean {
 export function App() {
   const { page, prevPage, settings, mode, status, go } = useStore();
   usePointerVars();
+  usePreload();
   // Mini keeps a few pages: leaving the others for Home
   useEffect(() => {
     if (settings?.mini && mode === "play" && page !== "settings" && !MINI_PAGES.includes(page)) go("home");
@@ -467,6 +492,7 @@ export function App() {
       <Blocks className={`stage__blocks ${mode === "studio" ? "blocks--grid" : ""}`} live page={PAGE_ORDER.indexOf(page)} />
       {(swapping || stale) && <div className="modeveil" key={mode} aria-hidden="true" />}
       <main className={`stage stage--from-${dir}`} key={page}>
+        <Suspense fallback={null}>
         {page === "home" && <Home />}
         {page === "games" && <Games />}
         {page === "flags" && <FastFlags />}
@@ -478,10 +504,11 @@ export function App() {
         {page === "tools" && <Tools />}
         {page === "sactivity" && <StudioActivity />}
         {page === "settings" && <SettingsPage />}
+        </Suspense>
       </main>
       <StatusBar />
       <StudioInstall />
-      <People />
+      <Suspense fallback={null}><People /></Suspense>
       <FolderView />
       <DragGhost />
       <Palette />
@@ -489,7 +516,7 @@ export function App() {
       <LinksAsk />
       <ImportAsk />
       <SelectionBar />
-      <AvatarEditor />
+      <Suspense fallback={null}><AvatarEditor /></Suspense>
       <Confirm />
       <ContextMenu />
       <Toasts />

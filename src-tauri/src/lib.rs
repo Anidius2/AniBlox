@@ -98,6 +98,12 @@ pub fn run() {
         )
         // the tray menu window doesn't keep AniBlox running on its own
         .on_window_event(|w, e| {
+            // the main window minimized: it rests until it's opened again
+            if w.label() == "main" {
+                if let (tauri::WindowEvent::Resized(_), Some(v)) = (e, w.app_handle().get_webview_window("main")) {
+                    ui::rest(&v, w.is_minimized().unwrap_or(false));
+                }
+            }
             if let tauri::WindowEvent::Destroyed = e {
                 if w.label() != "tray" {
                     tray::drop_menu_if_alone(w.app_handle());

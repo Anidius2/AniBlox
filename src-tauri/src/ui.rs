@@ -6,6 +6,7 @@ use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 pub fn focus(app: &AppHandle, label: &str) {
     if let Some(w) = app.get_webview_window(label) {
+        rest(&w, false);
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
@@ -16,6 +17,27 @@ pub fn close(app: &AppHandle, label: &str) {
     if let Some(w) = app.get_webview_window(label) {
         let _ = w.destroy();
     }
+}
+
+/// A launcher nobody sees (hidden for a game, minimized) stops drawing and asks WebView2 to
+/// give its memory back, so Roblox gets it; `false` brings it back as it was.
+pub fn rest(w: &tauri::WebviewWindow, on: bool) {
+    #[cfg(windows)]
+    let _ = w.with_webview(move |v| unsafe {
+        use webview2_com::Microsoft::Web::WebView2::Win32::*;
+        use windows_core::Interface;
+        let c = v.controller();
+        let _ = c.SetIsVisible(!on);
+        if let Ok(core) = c.CoreWebView2() {
+            // older WebView2 runtimes don't have this: they only stop drawing
+            if let Ok(core) = core.cast::<ICoreWebView2_19>() {
+                let level = if on { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL };
+                let _ = core.SetMemoryUsageTargetLevel(level);
+            }
+        }
+    });
+    #[cfg(not(windows))]
+    let _ = (w, on);
 }
 
 /// The main launcher window.

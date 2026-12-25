@@ -134,9 +134,13 @@ export function useFriends() {
     let alive = true;
     const load = () => void api.friendsInGame().then((f) => alive && setFriends(f)).catch(() => {});
     load();
-    const timer = setInterval(load, 60000);
+    // nobody looks at a hidden window: friends are asked for again when it's shown
+    const timer = setInterval(() => { if (!document.hidden) load(); }, 60000);
+    const onShow = () => { if (!document.hidden) load(); };
+    document.addEventListener("visibilitychange", onShow);
     return () => {
       alive = false;
+      document.removeEventListener("visibilitychange", onShow);
       clearInterval(timer);
     };
   }, [account]);

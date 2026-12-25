@@ -105,6 +105,7 @@ pub fn start(app: &AppHandle, link: Option<String>, splash: bool) {
                 });
                 // the launcher stepped aside for the game: with no game it comes back
                 if let Some(w) = app.get_webview_window("main") {
+                    ui::rest(&w, false);
                     let _ = w.show();
                 }
             }
@@ -358,6 +359,7 @@ pub async fn launch_roblox(app: AppHandle, link: Option<String>) -> Res<()> {
     start(&app, link, true);
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.hide();
+        ui::rest(&w, true);
     }
     Ok(())
 }

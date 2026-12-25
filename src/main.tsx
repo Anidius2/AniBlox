@@ -1,19 +1,27 @@
-import React from "react";
+import React, { lazy, Suspense } from "react";
 import ReactDOM from "react-dom/client";
-import "@fontsource/manrope/400.css";
-import "@fontsource/manrope/500.css";
-import "@fontsource/manrope/600.css";
-import "@fontsource/manrope/700.css";
-import "@fontsource/unbounded/600.css";
-import "@fontsource/unbounded/800.css";
+// only the Latin and Cyrillic letters: the other alphabets were never shown
+import "@fontsource/manrope/latin-400.css";
+import "@fontsource/manrope/cyrillic-400.css";
+import "@fontsource/manrope/latin-500.css";
+import "@fontsource/manrope/cyrillic-500.css";
+import "@fontsource/manrope/latin-600.css";
+import "@fontsource/manrope/cyrillic-600.css";
+import "@fontsource/manrope/latin-700.css";
+import "@fontsource/manrope/cyrillic-700.css";
+import "@fontsource/unbounded/latin-600.css";
+import "@fontsource/unbounded/cyrillic-600.css";
+import "@fontsource/unbounded/latin-800.css";
+import "@fontsource/unbounded/cyrillic-800.css";
 import "./styles.css";
 import { StoreProvider } from "./store";
-import { App } from "./App";
-import { Splash } from "./Splash";
-import { Notify } from "./Notify";
-import { Update } from "./Update";
-import { Tray } from "./Tray";
-import { Overlay } from "./Overlay";
+// each window loads only its own part: a pop-up or the in-game overlay doesn't carry the whole launcher
+const App = lazy(() => import("./App").then((m) => ({ default: m.App })));
+const Splash = lazy(() => import("./Splash").then((m) => ({ default: m.Splash })));
+const Notify = lazy(() => import("./Notify").then((m) => ({ default: m.Notify })));
+const Update = lazy(() => import("./Update").then((m) => ({ default: m.Update })));
+const Tray = lazy(() => import("./Tray").then((m) => ({ default: m.Tray })));
+const Overlay = lazy(() => import("./Overlay").then((m) => ({ default: m.Overlay })));
 import { installUiSounds } from "./sfx";
 import { installSysUi } from "./sysui";
 
@@ -39,6 +47,8 @@ if (overlay) document.documentElement.classList.add("overlay-window");
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <StoreProvider>{overlay ? <Overlay /> : tray ? <Tray /> : notify ? <Notify /> : update ? <Update /> : splash ? <Splash demo={hash === "#splash-demo"} /> : <App />}</StoreProvider>
+    <StoreProvider>
+      <Suspense fallback={null}>{overlay ? <Overlay /> : tray ? <Tray /> : notify ? <Notify /> : update ? <Update /> : splash ? <Splash demo={hash === "#splash-demo"} /> : <App />}</Suspense>
+    </StoreProvider>
   </React.StrictMode>,
 );
