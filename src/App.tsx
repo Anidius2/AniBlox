@@ -44,7 +44,10 @@ const AvatarEditor = lazy(() => parts.avatar().then((m) => ({ default: m.AvatarE
 function usePreload() {
   useEffect(() => {
     const idle = (window as { requestIdleCallback?: (f: () => void) => number }).requestIdleCallback ?? ((f: () => void) => window.setTimeout(f, 1200));
-    const id = window.setTimeout(() => idle(() => Object.values(parts).forEach((p) => void p().catch(() => {}))), 600);
+    // AniBlox Mini reads only its own pages; the rest wait until they're opened
+    const mini = () => document.documentElement.classList.contains("is-mini");
+    const pick = () => (mini() ? [parts.games, parts.mods, parts.settings] : Object.values(parts));
+    const id = window.setTimeout(() => idle(() => pick().forEach((p) => void p().catch(() => {}))), 600);
     return () => window.clearTimeout(id);
   }, []);
 }
@@ -429,6 +432,8 @@ function usePointerVars() {
       if (frame) return;
       // only the background layers read these: set on <html> they'd make the browser
       // re-check the style of the whole page on every mouse move
+      // AniBlox Mini: nothing follows the pointer
+      if (document.documentElement.classList.contains("is-mini")) return;
       const card = (e.target as HTMLElement | null)?.closest?.<HTMLElement>(".gcard");
       frame = requestAnimationFrame(() => {
         frame = 0;

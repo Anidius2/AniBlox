@@ -1711,11 +1711,18 @@ html.is-mini .mini-x { display: none !important; }
 .brand__tags .brand__test { margin-left: 0; vertical-align: 0; }
 .brand__test--mini { animation: pop .4s var(--spring); }
 .brand__test--line { background: transparent; color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
-/* the window rearranging for Mini: the old layout fades and shrinks a touch, the new one settles in */
-::view-transition-old(root) { animation: miniOld .38s var(--ease) both; }
-::view-transition-new(root) { animation: miniNew .5s var(--spring) both; }
-@keyframes miniOld { to { opacity: 0; transform: scale(.985); filter: blur(4px); } }
-@keyframes miniNew { from { opacity: 0; transform: scale(1.015); filter: blur(4px); } }
+/* the window rearranging for Mini: the panels that go fold away, then the rest settles in.
+   Only opacity and transform move: no snapshots of the window, no blur. */
+html.mini-leave .mini-x { opacity: 0 !important; transform: scale(.94) !important; transition: opacity .16s ease, transform .16s ease !important; pointer-events: none; }
+html.mini-leave .stage { opacity: .4; transition: opacity .16s ease; }
+html.mini-in .stage { animation: miniIn .34s var(--spring) both; }
+html.mini-in .mini-x { animation: miniPop .4s var(--spring) both; }
+@keyframes miniIn { from { opacity: .4; transform: translateY(6px); } }
+@keyframes miniPop { from { opacity: 0; transform: scale(.94); } }
+/* Mini is the light AniBlox: no blurred glass (the heaviest thing to draw), the background stands still */
+html.is-mini *, html.is-mini *::before, html.is-mini *::after { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+html.is-mini .blocks__glow { display: none; }
+html.is-mini .blocks__b, html.is-mini .cube, html.is-mini .pad__mark, html.is-mini .prof__avatar { animation-play-state: paused !important; }
 /* the in-game overlay window: a small glass panel, the window itself is see-through */
 .overlay-window, .overlay-window body, .overlay-window #root { background: transparent !important; overflow: hidden; }
 .ov { position: fixed; display: flex; flex-direction: column; gap: 3px; padding: 8px 11px; border-radius: 12px; min-width: 128px;

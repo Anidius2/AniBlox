@@ -21,15 +21,20 @@ export function openSettingsTab(tab: SettingsTab) {
 export function SettingsPage() {
   const { t, L, settings, update, status, refreshStatus, fail, toast, confirm, lang, launch, remember, mode, switchMode } = useStore();
   // Mini on or off: the window rearranges itself in one animated step (View Transitions)
+  // the panels Mini drops fold away first, then the window settles; turning it off, they pop back
   const toggleMini = async (on: boolean) => {
-    const change = async () => {
-      if (on && mode === "studio") await switchMode("play");
-      await update({ mini: on }, { label: "AniBlox Mini" });
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    };
-    const doc = document as Document & { startViewTransition?: (cb: () => Promise<void>) => unknown };
-    if (doc.startViewTransition && settings?.animations !== false) doc.startViewTransition(change);
-    else await change();
+    const root = document.documentElement;
+    const motion = settings?.animations !== false;
+    if (motion && on) {
+      root.classList.add("mini-leave");
+      await new Promise((r) => setTimeout(r, 170));
+    }
+    if (on && mode === "studio") await switchMode("play");
+    await update({ mini: on }, { label: "AniBlox Mini" });
+    root.classList.remove("mini-leave");
+    if (!motion) return;
+    root.classList.add("mini-in");
+    setTimeout(() => root.classList.remove("mini-in"), 450);
   };
   const [cache, setCache] = useState<CacheInfo | null>(null);
   const [moving, setMoving] = useState(false);
@@ -157,12 +162,12 @@ export function SettingsPage() {
         <div className="setting">
           <div className="setting__text">
             <span className="strong">AniBlox Mini</span>
-            <span className="muted small">{L("Короткий интерфейс: Главная, Игры и Моды. Остальные разделы и плашки скрываются, настройки и данные сохраняются. Выключается здесь же.", "A short interface: Home, Games and Mods. Other sections and panels are hidden; settings and data stay. Turned off here.")}</span>
+            <span className="muted small">{L("Лёгкий режим для слабых ПК: только Главная, Игры и Моды, без размытого стекла, живого фона и лишних плашек. Настройки и данные сохраняются. Выключается здесь же.", "A light mode for weak PCs: only Home, Games and Mods, no blurred glass, moving background or extra panels. Settings and data stay. Turned off here.")}</span>
           </div>
           <Toggle on={!!settings.mini} label="mini" onChange={(v) => void toggleMini(v)} />
         </div>
 
-        <div className="setting">
+        <div className="setting mini-x">
           <div className="setting__text">
             <span className="strong">{L("Стеклянные меню и окна", "Glass menus and windows")}</span>
             <span className="muted small">{L("Размытый полупрозрачный фон", "Blurred see-through background")}</span>

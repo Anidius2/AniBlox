@@ -321,7 +321,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
     if (/^#[0-9a-f]{6}$/i.test(accent)) void api.hooksColor(accent).catch(() => {});
     document.documentElement.dataset.motion = settings.animations ? "on" : "off";
-    document.documentElement.classList.toggle("no-glass", !settings.glass);
+    // Mini has no glass: the same solid panels as with glass turned off
+    document.documentElement.classList.toggle("no-glass", !settings.glass || !!settings.mini);
     document.documentElement.classList.toggle("is-mini", !!settings.mini);
     setSoundsEnabled(settings.sounds);
     document.documentElement.lang = lang;
