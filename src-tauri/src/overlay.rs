@@ -34,6 +34,9 @@ fn task_name() -> &'static str {
     if crate::util::TEST { "AniBlox Test FPS" } else { "AniBlox FPS" }
 }
 
+/// Set when the FPS helper is set up or removed: the panel checks it again right away.
+static HELPER_CHANGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn fps_file() -> std::path::PathBuf {
     data_dir().join("fps.json")
 }
@@ -200,6 +203,7 @@ pub async fn overlay_fps_setup() -> Res<FpsHelper> {
             return Err("Задание для счётчика FPS не создано".into());
         }
     }
+    HELPER_CHANGED.store(true, std::sync::atomic::Ordering::Relaxed);
     Ok(overlay_fps_status().await)
 }
 
@@ -210,6 +214,7 @@ pub async fn overlay_fps_remove() -> Res<FpsHelper> {
         let args = format!("/Delete /TN \"{}\" /F", task_name());
         tokio::task::spawn_blocking(move || schtasks_elevated(&args)).await.map_err(|e| e.to_string())??;
     }
+    HELPER_CHANGED.store(true, std::sync::atomic::Ordering::Relaxed);
     Ok(overlay_fps_status().await)
 }
 
@@ -498,6 +503,7 @@ pub fn start(app: &AppHandle) {
         let mut server_misses = 0u32;
         let mut last_run = Instant::now() - Duration::from_secs(600);
         let mut helper_ready: Option<bool> = None;
+        let mut last_check = Instant::now();
         let mut job = String::new();
         loop {
             tokio::time::sleep(Duration::from_secs(1)).await;
@@ -586,7 +592,11 @@ pub fn start(app: &AppHandle) {
             if s.fps {
                 let reading = crate::util::read_json::<FpsNow>(&fps_file()).filter(|f| now_ms().saturating_sub(f.at) < 2500);
                 data.fps = reading.map(|f| f.fps);
-                if helper_ready.is_none() {
+                // checked once, then again after a setup or removal, and every 20 s while it's missing
+                // (it may have been set up from another AniBlox window or by hand)
+                let changed = HELPER_CHANGED.swap(false, std::sync::atomic::Ordering::Relaxed);
+                if helper_ready.is_none() || changed || (helper_ready == Some(false) && last_check.elapsed() > Duration::from_secs(20)) {
+                    last_check = Instant::now();
                     helper_ready = Some(overlay_fps_status().await.ready);
                 }
                 data.fps_missing = helper_ready == Some(false);
