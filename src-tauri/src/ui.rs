@@ -40,6 +40,74 @@ pub fn rest(w: &tauri::WebviewWindow, on: bool) {
     let _ = (w, on);
 }
 
+/// How much bigger than a 1080p screen this monitor is (1 … 2): the launcher grows with the
+/// screen, so it looks the same on 1080p, 1440p and 4K whatever Windows' own scaling is.
+fn screen_scale(m: &tauri::Monitor) -> f64 {
+    let sf = m.scale_factor().max(0.5);
+    let area = m.work_area();
+    let (w, h) = (area.size.width as f64 / sf, area.size.height as f64 / sf);
+    (w / 1920.0).min(h / 1040.0).clamp(1.0, 2.0)
+}
+
+/// The screen scale of the main monitor, for the small fixed-size windows (loading, update, pop-ups).
+pub fn grow(app: &AppHandle) -> f64 {
+    app.primary_monitor().ok().flatten().map(|m| screen_scale(&m)).unwrap_or(1.0)
+}
+
+static ZOOM: std::sync::Mutex<f64> = std::sync::Mutex::new(1.0);
+
+/// Scales the launcher's page to its screen, and down a little in a window smaller than
+/// the layout is made for (a 720p screen, a window squeezed by hand), so nothing breaks.
+pub fn fit(w: &tauri::WebviewWindow) {
+    if w.is_minimized().unwrap_or(false) {
+        return;
+    }
+    let (Ok(size), Ok(sf)) = (w.inner_size(), w.scale_factor()) else { return };
+    if size.width == 0 || size.height == 0 {
+        return;
+    }
+    let mut z = w.current_monitor().ok().flatten().map(|m| screen_scale(&m)).unwrap_or(1.0);
+    let (lw, lh) = (size.width as f64 / sf / z, size.height as f64 / sf / z);
+    if lw < 900.0 || lh < 600.0 {
+        z *= (lw / 900.0).min(lh / 600.0).max(0.75);
+    }
+    // steps of 2.5 %: no relayout on every pixel while the window is dragged
+    let z = (z * 40.0).round() / 40.0;
+    if let Ok(mut last) = ZOOM.lock() {
+        if (*last - z).abs() < 0.001 {
+            return;
+        }
+        *last = z;
+    }
+    let _ = w.set_zoom(z);
+}
+
+/// The window's own colour before the page is drawn: the theme's background, not a white flash.
+fn bg_file() -> std::path::PathBuf {
+    crate::util::data_dir().join("window-bg.txt")
+}
+
+pub fn background() -> tauri::window::Color {
+    let hex = std::fs::read_to_string(bg_file()).unwrap_or_default();
+    let hex = hex.trim().trim_start_matches('#');
+    let part = |i: usize| hex.get(i..i + 2).and_then(|p| u8::from_str_radix(p, 16).ok());
+    match (hex.len(), part(0), part(2), part(4)) {
+        (6, Some(r), Some(g), Some(b)) => tauri::window::Color(r, g, b, 255),
+        _ => tauri::window::Color(10, 10, 11, 255),
+    }
+}
+
+/// The page tells which background its theme has, for the next window that opens.
+#[tauri::command]
+pub fn window_bg(hex: String) {
+    let hex = hex.trim().to_lowercase();
+    if hex.len() == 7 && hex.starts_with('#') && hex[1..].chars().all(|c| c.is_ascii_hexdigit()) {
+        if std::fs::read_to_string(bg_file()).map(|o| o.trim() != hex).unwrap_or(true) {
+            let _ = std::fs::write(bg_file(), &hex);
+        }
+    }
+}
+
 /// The main launcher window.
 pub fn open_main(app: &AppHandle) {
     if app.get_webview_window("main").is_some() {
@@ -48,16 +116,31 @@ pub fn open_main(app: &AppHandle) {
     let app = app.clone();
     // built off the main thread: from there (tray clicks, sync commands) Windows deadlocks
     std::thread::spawn(move || {
+        // the opening size grows with the screen and never runs past it (a 720p laptop)
+        let (mut w, mut h) = (1100.0, 700.0);
+        if let Ok(Some(m)) = app.primary_monitor() {
+            let s = screen_scale(&m);
+            let sf = m.scale_factor().max(0.5);
+            let area = m.work_area();
+            let (aw, ah) = (area.size.width as f64 / sf, area.size.height as f64 / sf);
+            w = (1100.0 * s).min(aw * 0.94);
+            h = (700.0 * s).min(ah * 0.92);
+        }
+        if let Ok(mut z) = ZOOM.lock() {
+            *z = 1.0; // a new page starts unscaled
+        }
         let built = WebviewWindowBuilder::new(&app, "main", WebviewUrl::App("index.html".into()))
             .title("AniBlox")
-            .inner_size(1100.0, 700.0)
-            .min_inner_size(900.0, 600.0)
+            .inner_size(w, h)
+            .min_inner_size(760.0, 500.0)
             .decorations(false)
+            .background_color(background())
             .center()
             .visible(true)
             .build();
-        if let Err(e) = built {
-            crate::util::log(format!("main window: {e}"));
+        match built {
+            Ok(win) => fit(&win),
+            Err(e) => crate::util::log(format!("main window: {e}")),
         }
     });
 }
@@ -70,9 +153,11 @@ pub fn open_splash(app: &AppHandle, demo: bool) {
     let page = if demo { "index.html#splash-demo" } else { "index.html#splash" };
     let app = app.clone();
     std::thread::spawn(move || {
+        let g = grow(&app);
         let built = WebviewWindowBuilder::new(&app, "splash", WebviewUrl::App(page.into()))
             .title("AniBlox")
-            .inner_size(480.0, 300.0)
+            .background_color(background())
+            .inner_size(480.0 * g, 300.0 * g)
             .resizable(false)
             .maximizable(false)
             .decorations(false)
@@ -82,6 +167,7 @@ pub fn open_splash(app: &AppHandle, demo: bool) {
             .build();
         match built {
             Ok(w) => {
+                let _ = w.set_zoom(g);
                 let _ = w.set_focus();
             }
             Err(e) => crate::util::log(format!("splash window: {e}")),
@@ -96,16 +182,21 @@ pub fn open_update(app: &AppHandle) {
     }
     let app = app.clone();
     std::thread::spawn(move || {
+        let g = grow(&app);
         let built = WebviewWindowBuilder::new(&app, "update", WebviewUrl::App("index.html#update".into()))
             .title("AniBlox")
-            .inner_size(540.0, 440.0)
+            .background_color(background())
+            .inner_size(540.0 * g, 440.0 * g)
             .resizable(false)
             .maximizable(false)
             .decorations(false)
             .center()
             .build();
-        if let Err(e) = built {
-            crate::util::log(format!("update window: {e}"));
+        match built {
+            Ok(w) => {
+                let _ = w.set_zoom(g);
+            }
+            Err(e) => crate::util::log(format!("update window: {e}")),
         }
     });
 }

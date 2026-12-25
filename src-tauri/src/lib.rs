@@ -100,8 +100,16 @@ pub fn run() {
         .on_window_event(|w, e| {
             // the main window minimized: it rests until it's opened again
             if w.label() == "main" {
-                if let (tauri::WindowEvent::Resized(_), Some(v)) = (e, w.app_handle().get_webview_window("main")) {
-                    ui::rest(&v, w.is_minimized().unwrap_or(false));
+                if let Some(v) = w.app_handle().get_webview_window("main") {
+                    match e {
+                        tauri::WindowEvent::Resized(_) => {
+                            ui::rest(&v, w.is_minimized().unwrap_or(false));
+                            ui::fit(&v);
+                        }
+                        // another monitor or another Windows scale: the page fits it again
+                        tauri::WindowEvent::Moved(_) | tauri::WindowEvent::ScaleFactorChanged { .. } => ui::fit(&v),
+                        _ => {}
+                    }
                 }
             }
             if let tauri::WindowEvent::Destroyed = e {
@@ -118,8 +126,10 @@ pub fn run() {
             if store.get().multi_instance && !procs::roblox_running() {
                 let _ = multi::hold();
             }
-            system::auto_clean(&store);
             app.manage(store);
+            // the weekly cache clean-up can take seconds: it runs beside the window, not before it
+            let h = app.handle().clone();
+            std::thread::spawn(move || system::auto_clean(&h.state::<settings::SettingsStore>()));
             app.manage(launch::LaunchHub::default());
             app.manage(activity::ActivityHub::default());
             app.manage(notify::NotifyHub::default());
@@ -157,6 +167,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            ui::window_bg,
             site::site_status,
             overlay::overlay_fps_status,
             overlay::overlay_fps_setup,

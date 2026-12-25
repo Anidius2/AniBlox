@@ -581,6 +581,7 @@ export const api = {
   avatarOfUser: (userId: number) => invoke<AvatarNow>("avatar_of_user", { userId }),
   catalogSearch: (keyword: string, cursor: string) => invoke<{ items: CatItem[]; next: string }>("catalog_search", { keyword, cursor }),
   hooksColor: (hex: string) => invoke<void>("hooks_color", { hex }),
+  windowBg: (hex: string) => invoke<void>("window_bg", { hex }),
   wishGet: () => invoke<Wish[]>("wish_get"),
   wishAdd: (it: { id: number; kind: string; name: string; icon: string }) => invoke<Wish[]>("wish_add", { id: it.id, kind: it.kind, name: it.name, icon: it.icon }),
   wishRemove: (id: number, kind: string) => invoke<Wish[]>("wish_remove", { id, kind }),

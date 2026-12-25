@@ -315,10 +315,12 @@ fn show(app: &AppHandle) {
     }
     // never call this on the main thread: building a window there deadlocks on Windows
     {
-        let (x, y) = corner(app);
+        // on a big screen the pop-up grows like the launcher does
+        let g = crate::ui::grow(app);
+        let (x, y) = corner(app, g);
         let built = WebviewWindowBuilder::new(app, "notify", WebviewUrl::App("index.html#notify".into()))
             .title("AniBlox")
-            .inner_size(WIDTH, HEIGHT)
+            .inner_size(WIDTH * g, HEIGHT * g)
             .position(x, y)
             .decorations(false)
             .transparent(true)
@@ -332,7 +334,10 @@ fn show(app: &AppHandle) {
             .focused(false)
             .build();
         match built {
-            Ok(w) => round_corners(&w),
+            Ok(w) => {
+                let _ = w.set_zoom(g);
+                round_corners(&w);
+            }
             Err(e) => crate::util::log(format!("notify window: {e}")),
         }
     }
@@ -359,12 +364,12 @@ pub fn round_corners(w: &tauri::WebviewWindow) {
 }
 
 /// Bottom right corner of the main screen, above the taskbar (logical pixels).
-fn corner(app: &AppHandle) -> (f64, f64) {
+fn corner(app: &AppHandle, g: f64) -> (f64, f64) {
     let Ok(Some(m)) = app.primary_monitor() else { return (40.0, 40.0) };
     let s = m.scale_factor();
     let wa = m.work_area();
-    let x = (wa.position.x as f64 + wa.size.width as f64) / s - WIDTH - MARGIN;
-    let y = (wa.position.y as f64 + wa.size.height as f64) / s - HEIGHT - MARGIN;
+    let x = (wa.position.x as f64 + wa.size.width as f64) / s - (WIDTH + MARGIN) * g;
+    let y = (wa.position.y as f64 + wa.size.height as f64) / s - (HEIGHT + MARGIN) * g;
     (x, y)
 }
 

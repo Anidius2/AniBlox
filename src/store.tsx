@@ -320,6 +320,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     // the Discord cards take the theme's colour
     const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
     if (/^#[0-9a-f]{6}$/i.test(accent)) void api.hooksColor(accent).catch(() => {});
+    // the next window opens in this background straight away, with no white flash
+    const bg = getComputedStyle(document.body).backgroundColor.match(/\d+/g);
+    if (bg && bg.length >= 3 && (bg.length < 4 || bg[3] !== "0")) {
+      void api.windowBg("#" + bg.slice(0, 3).map((n) => (+n).toString(16).padStart(2, "0")).join("")).catch(() => {});
+    }
     document.documentElement.dataset.motion = settings.animations ? "on" : "off";
     // Mini has no glass: the same solid panels as with glass turned off
     document.documentElement.classList.toggle("no-glass", !settings.glass || !!settings.mini);
