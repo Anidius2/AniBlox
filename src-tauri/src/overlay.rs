@@ -289,12 +289,59 @@ fn place(w: &tauri::WebviewWindow, area: (i32, i32, i32, i32), s: &crate::settin
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
-struct EditState {
+pub struct EditState {
     on: bool,
     x: f64,
     y: f64,
     scale: f64,
     rot: f64,
+}
+
+/// The panel's window, made the first time it's needed (hidden, click-through).
+fn ensure_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
+    if let Some(w) = app.get_webview_window(LABEL) {
+        return Some(w);
+    }
+    let g = crate::ui::grow(app);
+    let built = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html#overlay".into()))
+        .title("AniBlox overlay")
+        .inner_size(W * g, H * g)
+        .decorations(false)
+        .transparent(true)
+        .background_color(tauri::window::Color(0, 0, 0, 0))
+        .shadow(false)
+        .resizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focused(false)
+        .visible(false)
+        .build();
+    match built {
+        Ok(w) => {
+            let _ = w.set_zoom(g);
+            clickthrough(&w, true);
+            Some(w)
+        }
+        Err(e) => {
+            crate::util::log(format!("overlay window: {e}"));
+            None
+        }
+    }
+}
+
+/// The screen the launcher is on (or the main one), whole: where the panel is set up when no game is open.
+fn screen_area(app: &AppHandle) -> Option<(i32, i32, i32, i32)> {
+    let m = app.get_webview_window("main").and_then(|w| w.current_monitor().ok().flatten()).or_else(|| app.primary_monitor().ok().flatten())?;
+    let (p, z) = (m.position(), m.size());
+    Some((p.x, p.y, z.width as i32, z.height as i32))
+}
+
+/// The setup in progress, for a panel window that is still loading when it starts.
+static EDIT_STATE: std::sync::Mutex<Option<EditState>> = std::sync::Mutex::new(None);
+
+#[tauri::command]
+pub fn overlay_edit_state() -> Option<EditState> {
+    EDIT_STATE.lock().ok().and_then(|e| e.clone())
 }
 
 /// The hotkey (Alt+O) or the launcher's button: starts moving the panel in the game, or ends it.
@@ -313,16 +360,21 @@ fn start_edit(app: &AppHandle) {
         crate::notify::info(app, if ru { "Оверлей выключен: Настройки → Оверлей" } else { "The overlay is off: Settings → Overlay" }.to_string());
         return;
     }
-    let area = roblox_area().or_else(|| *LAST_AREA.lock().unwrap_or_else(|e| e.into_inner()));
-    let (Some(area), Some(w)) = (area.filter(|_| crate::procs::roblox_running()), app.get_webview_window(LABEL)) else {
-        crate::notify::info(app, if ru { "Оверлей настраивается в игре: сначала зайдите в игру" } else { "The overlay is set up in a game: join one first" }.to_string());
+    // over the game when one is open, otherwise right over the screen
+    let game = if crate::procs::roblox_running() { roblox_area().or_else(|| *LAST_AREA.lock().unwrap_or_else(|e| e.into_inner())) } else { None };
+    let (Some(area), Some(w)) = (game.or_else(|| screen_area(app)), ensure_window(app)) else {
+        let _ = ru;
         return;
     };
-    // where the panel stands now, as a share of the game window
+    // where the panel stands now, as a share of that area
     let (x, y, aw, ah) = area;
-    let (cx, cy) = match (w.outer_position(), w.inner_size()) {
-        (Ok(p), Ok(z)) => ((p.x + z.width as i32 / 2 - x) as f64 / aw.max(1) as f64, (p.y + z.height as i32 / 2 - y) as f64 / ah.max(1) as f64),
-        _ => (0.85, 0.1),
+    let (cx, cy) = if s.x >= 0.0 && s.y >= 0.0 {
+        (s.x, s.y)
+    } else {
+        let k = w.scale_factor().unwrap_or(1.0) * crate::ui::grow(app);
+        let (bw, bh) = *BOX.lock().unwrap_or_else(|e| e.into_inner());
+        let (hx, hy) = ((6.0 + PAD + bw / 2.0) * k / aw.max(1) as f64, (6.0 + PAD + bh / 2.0) * k / ah.max(1) as f64);
+        (if s.corner.ends_with('l') { hx } else { 1.0 - hx }, if s.corner.starts_with('b') { 1.0 - hy } else { hy })
     };
     if let Ok(mut e) = EDIT.lock() {
         *e = Some(area);
@@ -334,7 +386,11 @@ fn start_edit(app: &AppHandle) {
     clickthrough(&w, false);
     let _ = w.show();
     let _ = w.set_focus();
-    let _ = app.emit_to(LABEL, "overlay:edit", EditState { on: true, x: cx.clamp(0.0, 1.0), y: cy.clamp(0.0, 1.0), scale: s.scale, rot: s.rot });
+    let st = EditState { on: true, x: cx.clamp(0.0, 1.0), y: cy.clamp(0.0, 1.0), scale: s.scale, rot: s.rot };
+    if let Ok(mut e) = EDIT_STATE.lock() {
+        *e = Some(st.clone());
+    }
+    let _ = app.emit_to(LABEL, "overlay:edit", st);
 }
 
 fn finish_edit(app: &AppHandle) {
@@ -347,6 +403,9 @@ fn finish_edit(app: &AppHandle) {
     let was = EDIT.lock().map(|mut e| e.take()).unwrap_or(None);
     if was.is_none() {
         return;
+    }
+    if let Ok(mut e) = EDIT_STATE.lock() {
+        *e = None;
     }
     let moved = PENDING.lock().map(|mut p| p.take()).unwrap_or(None);
     let store = app.state::<SettingsStore>();
@@ -370,9 +429,10 @@ fn finish_edit(app: &AppHandle) {
             place(&w, area, &s);
         }
     }
-    // the game gets the keyboard back
-    if let Some(pid) = crate::procs::roblox_pids().into_iter().next() {
-        crate::procs::bring_to_front(pid);
+    // the game (or the launcher, when it was set up without one) gets the keyboard back
+    match crate::procs::roblox_pids().into_iter().next() {
+        Some(pid) => crate::procs::bring_to_front(pid),
+        None => crate::ui::focus(app, "main"),
     }
 }
 
@@ -437,7 +497,7 @@ pub fn start(app: &AppHandle) {
             let s = app.state::<SettingsStore>().get().overlay;
             let session = app.state::<crate::activity::ActivityHub>().session();
             let editing = *EDIT.lock().unwrap_or_else(|e| e.into_inner());
-            if editing.is_some() && (!s.on || !crate::procs::roblox_running()) {
+            if editing.is_some() && !s.on {
                 let a = app.clone();
                 let _ = tokio::task::spawn_blocking(move || finish_edit(&a)).await;
                 continue;
@@ -506,35 +566,7 @@ pub fn start(app: &AppHandle) {
                 }
             }
 
-            let w = match app.get_webview_window(LABEL) {
-                Some(w) => w,
-                None => {
-                    let built = WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::App("index.html#overlay".into()))
-                        .title("AniBlox overlay")
-                        .inner_size(W * crate::ui::grow(&app), H * crate::ui::grow(&app))
-                        .decorations(false)
-                        .transparent(true)
-                        .background_color(tauri::window::Color(0, 0, 0, 0))
-                        .shadow(false)
-                        .resizable(false)
-                        .always_on_top(true)
-                        .skip_taskbar(true)
-                        .focused(false)
-                        .visible(false)
-                        .build();
-                    match built {
-                        Ok(w) => {
-                            let _ = w.set_zoom(crate::ui::grow(&app));
-                            clickthrough(&w, true);
-                            w
-                        }
-                        Err(e) => {
-                            crate::util::log(format!("overlay window: {e}"));
-                            continue;
-                        }
-                    }
-                }
-            };
+            let Some(w) = ensure_window(&app) else { continue };
             if editing.is_none() {
                 place(&w, area, &s);
             }

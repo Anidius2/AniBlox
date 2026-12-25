@@ -172,6 +172,7 @@ pub fn run() {
             overlay::overlay_box,
             overlay::overlay_edit_move,
             overlay::overlay_edit,
+            overlay::overlay_edit_state,
             site::site_status,
             overlay::overlay_fps_status,
             overlay::overlay_fps_setup,

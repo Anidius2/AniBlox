@@ -573,6 +573,7 @@ export const api = {
   overlayBox: (w: number, h: number) => invoke<void>("overlay_box", { w, h }),
   overlayEditMove: (x: number, y: number, scale: number, rot: number) => invoke<void>("overlay_edit_move", { x, y, scale, rot }),
   overlayEdit: (on: boolean) => invoke<void>("overlay_edit", { on }),
+  overlayEditState: () => invoke<{ on: boolean; x: number; y: number; scale: number; rot: number } | null>("overlay_edit_state"),
   overlayFpsSetup: () => invoke<{ ready: boolean }>("overlay_fps_setup"),
   overlayFpsRemove: () => invoke<{ ready: boolean }>("overlay_fps_remove"),
   siteStatus: () => invoke<SiteStatus>("site_status"),

@@ -95,12 +95,12 @@ export function OverlaySettingsTile() {
             <div className="setting__text">
               <span className="strong">{L("Положение", "Position")}</span>
               <span className="muted small">
-                {L(`Панель можно перетащить, изменить её размер и повернуть прямо в игре: ${keys}. Игра затемняется, панель обводится рамкой. Esc — готово.`, `The panel can be dragged, resized and turned right in the game: ${keys}. The game darkens and the panel gets a frame. Esc when done.`)}
+                {L(`Панель можно перетащить, изменить её размер и повернуть прямо на экране: кнопкой «Настроить» или в игре — ${keys}. Экран затемняется, панель обводится рамкой. Esc — готово.`, `The panel can be dragged, resized and turned right on the screen: with "Set up", or in the game with ${keys}. The screen darkens and the panel gets a frame. Esc when done.`)}
                 {custom && ` ${L("Сейчас панель стоит там, куда её перенесли.", "The panel is where it was moved to now.")}`}
               </span>
             </div>
             <div className="pf-acts">
-              <button className="btn btn--small" onClick={() => void api.overlayEdit(true).catch(fail)}>{L("Настроить в игре", "Set up in the game")}</button>
+              <button className="btn btn--small" onClick={() => void api.overlayEdit(true).catch(fail)}>{L("Настроить", "Set up")}</button>
               {(custom || o.scale !== 1 || o.rot !== 0) && <button className="btn btn--small btn--ghost" onClick={() => set({ x: -1, y: -1, scale: 1, rot: 0 })}>{L("Вернуть в угол", "Back to the corner")}</button>}
             </div>
           </div>
@@ -117,3 +117,4 @@ export function OverlaySettingsTile() {
     </section>
   );
 }
+
