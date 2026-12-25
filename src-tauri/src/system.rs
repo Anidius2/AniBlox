@@ -313,13 +313,41 @@ pub async fn check_app_update(store: tauri::State<'_, SettingsStore>) -> Res<Opt
     if version.is_empty() || !newer(&version, env!("CARGO_PKG_VERSION")) {
         return Ok(None);
     }
-    let notes = notes_in(&notes, ru);
+    let mut notes = notes_in(&notes, ru);
+    if is_stub(&notes) {
+        if let Some(n) = changelog_file(&version, ru).await {
+            notes = n;
+        }
+    }
     let u = AppUpdate { version, notes: notes.chars().take(4000).collect(), url: pick_installer(&urls).unwrap_or_default(), page };
     remember_update(Some(u.clone()));
     Ok(Some(u))
 }
 
 type Release = (String, String, Vec<String>, String);
+
+/// GitHub's own notes for a release made by the build: only a "Full Changelog" link.
+fn is_stub(notes: &str) -> bool {
+    let t = notes.trim();
+    t.is_empty() || (t.lines().count() <= 2 && t.to_ascii_lowercase().contains("full changelog"))
+}
+
+/// The written notes of a version, as plain files on the site (served even while its functions
+/// are being updated): Russian when the app is in Russian, otherwise English.
+async fn changelog_file(version: &str, ru: bool) -> Option<String> {
+    let v = version.trim_start_matches('v');
+    for lang in if ru { ["ru", "en"] } else { ["en", "ru"] } {
+        let r = deploy::http().get(format!("{SITE}/changelog/{lang}/{v}.md")).timeout(std::time::Duration::from_secs(10)).send().await.ok()?;
+        if r.status().is_success() {
+            let text = r.text().await.ok()?;
+            // a missing file comes back as the site's own page
+            if !text.trim_start().starts_with('<') && !text.trim().is_empty() {
+                return Some(text.trim().to_string());
+            }
+        }
+    }
+    None
+}
 
 /// What's new in this version: the notes of its GitHub release (markdown), shown once after an update.
 #[tauri::command]
@@ -349,7 +377,13 @@ pub async fn release_notes(store: tauri::State<'_, SettingsStore>, version: Stri
     if let Ok(r) = api {
         if r.status().is_success() {
             if let Ok(v) = r.json::<serde_json::Value>().await {
-                return Ok(v["body"].as_str().map(|b| notes_in(b, ru)));
+                let notes = v["body"].as_str().map(|b| notes_in(b, ru)).unwrap_or_default();
+                if is_stub(&notes) {
+                    if let Some(n) = changelog_file(&version, ru).await {
+                        return Ok(Some(n));
+                    }
+                }
+                return Ok(Some(notes).filter(|n| !n.is_empty()));
             }
         } else if r.status() == reqwest::StatusCode::NOT_FOUND {
             return Ok(None);
