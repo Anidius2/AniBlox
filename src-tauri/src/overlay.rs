@@ -18,7 +18,8 @@ const LABEL: &str = "overlay";
 const W: f64 = 160.0;
 const H: f64 = 70.0;
 /// room around the panel inside its window (CSS pixels), for the outline of its text
-const PAD: f64 = 6.0;
+/// Room around the panel inside its window: the number's colour pop (×1.28) and the outline fit in it.
+const PAD: f64 = 14.0;
 
 /// The panel's own size as the page measured it (turned and scaled), in CSS pixels.
 static BOX: std::sync::Mutex<(f64, f64)> = std::sync::Mutex::new((W, H));
@@ -53,6 +54,8 @@ struct FpsNow {
 struct OverlayData {
     fps: Option<u32>,
     ping: Option<u32>,
+    /// the server doesn't answer pings: the ping is worked out from the distance
+    ping_rough: bool,
     server_fps: Option<f64>,
     server_ping: Option<u32>,
     show_fps: bool,
@@ -273,13 +276,16 @@ fn place(w: &tauri::WebviewWindow, area: (i32, i32, i32, i32), s: &crate::settin
     let (bw, bh) = *BOX.lock().unwrap_or_else(|e| e.into_inner());
     let (pw, ph) = (((bw + PAD * 2.0) * k).ceil() as i32, ((bh + PAD * 2.0) * k).ceil() as i32);
     let (x, y, aw, ah) = area;
-    let fit = |v: i32, lo: i32, len: i32, size: i32| v.min(lo + len - size).max(lo);
+    // the empty room around the panel may stick out of the game window, the panel itself doesn't
+    let pad = (PAD * k) as i32;
+    let fit = |v: i32, lo: i32, len: i32, size: i32| v.min(lo + len - size + pad).max(lo - pad);
     let (px, py) = if s.x >= 0.0 && s.y >= 0.0 {
         let cx = x + (s.x * aw as f64) as i32;
         let cy = y + (s.y * ah as f64) as i32;
         (fit(cx - pw / 2, x, aw, pw), fit(cy - ph / 2, y, ah, ph))
     } else {
-        let m = (6.0 * k) as i32;
+        // 12 px from the edges to the panel itself
+        let m = ((12.0 - PAD) * k) as i32;
         let px = if s.corner.ends_with('l') { x + m } else { x + aw - pw - m };
         let py = if s.corner.starts_with('b') { y + ah - ph - m } else { y + m };
         (px, py)
@@ -373,7 +379,7 @@ fn start_edit(app: &AppHandle) {
     } else {
         let k = w.scale_factor().unwrap_or(1.0) * crate::ui::grow(app);
         let (bw, bh) = *BOX.lock().unwrap_or_else(|e| e.into_inner());
-        let (hx, hy) = ((6.0 + PAD + bw / 2.0) * k / aw.max(1) as f64, (6.0 + PAD + bh / 2.0) * k / ah.max(1) as f64);
+        let (hx, hy) = ((12.0 + bw / 2.0) * k / aw.max(1) as f64, (12.0 + bh / 2.0) * k / ah.max(1) as f64);
         (if s.corner.ends_with('l') { hx } else { 1.0 - hx }, if s.corner.starts_with('b') { 1.0 - hy } else { hy })
     };
     if let Ok(mut e) = EDIT.lock() {
@@ -486,6 +492,7 @@ pub fn start(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         let mut data = OverlayData::default();
         let mut last_ping = Instant::now() - Duration::from_secs(60);
+        let (mut ping_ip, mut ping_misses, mut last_ping_try) = (String::new(), 0u32, Instant::now());
         let mut last_server = Instant::now() - Duration::from_secs(600);
         // the server wasn't in the public list this many times: not searched again on this server
         let mut server_misses = 0u32;
@@ -538,7 +545,33 @@ pub fn start(app: &AppHandle) {
             if s.ping && !session.server_ip.is_empty() && last_ping.elapsed() > Duration::from_secs(2) {
                 last_ping = Instant::now();
                 let ip = session.server_ip.clone();
-                data.ping = tokio::task::spawn_blocking(move || crate::servers::icmp_ping(&ip)).await.ok().flatten();
+                if ip != ping_ip {
+                    // a new server: start over
+                    ping_ip = ip.clone();
+                    ping_misses = 0;
+                    data.ping = None;
+                    data.ping_rough = false;
+                }
+                if ping_misses < 5 || last_ping_try.elapsed() > Duration::from_secs(30) {
+                    last_ping_try = Instant::now();
+                    let ip2 = ip.clone();
+                    match tokio::task::spawn_blocking(move || crate::servers::icmp_ping(&ip2)).await.ok().flatten() {
+                        Some(ms) => {
+                            ping_misses = 0;
+                            data.ping = Some(ms.max(1));
+                            data.ping_rough = false;
+                        }
+                        // one lost answer keeps the last number
+                        None => {
+                            ping_misses += 1;
+                            if ping_misses >= 3 && !data.ping_rough {
+                                // this server doesn't answer pings: by distance instead
+                                data.ping = crate::servers::rough_ping(&ip).await;
+                                data.ping_rough = data.ping.is_some();
+                            }
+                        }
+                    }
+                }
             }
             if s.server && session.place_id > 0 && !job.is_empty() && server_misses < 3 && last_server.elapsed() > Duration::from_secs(60) {
                 last_server = Instant::now();

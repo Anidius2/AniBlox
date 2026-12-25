@@ -112,7 +112,7 @@ pub(crate) fn icmp_ping(ip: &str) -> Option<u32> {
         let data = [0u8; 32];
         let mut reply = vec![0u8; std::mem::size_of::<ICMP_ECHO_REPLY>() + data.len() + 8];
         let mut best: Option<u32> = None;
-        for timeout in [450u32, 300] {
+        for timeout in [900u32, 600] {
             let n = IcmpSendEcho(h, dest, data.as_ptr() as *const _, data.len() as u16, None, reply.as_mut_ptr() as *mut _, reply.len() as u32, timeout);
             let r = &*(reply.as_ptr() as *const ICMP_ECHO_REPLY);
             if n > 0 && r.Status == 0 {
@@ -135,6 +135,14 @@ pub(crate) fn icmp_ping(_ip: &str) -> Option<u32> {
 /// light in fibre ~200 km/ms, real routes ~2× longer, plus ~15 ms of local network.
 fn estimate_ping(km: u32) -> u32 {
     (km as f64 * 2.0 * 2.0 / 200.0 + 15.0) as u32
+}
+
+/// Rough ping to a server by distance, for servers that don't answer pings.
+pub(crate) async fn rough_ping(ip: &str) -> Option<u32> {
+    let (geo, mine) = tokio::join!(server_geo(ip), me());
+    let g = geo?;
+    let d = km(mine?, (g.lat, g.lon));
+    (d > 0).then(|| estimate_ping(d))
 }
 
 /// Answers per server (job id) for this run of the app.

@@ -41,7 +41,7 @@ export function OverlaySettingsTile() {
   };
 
   const rows: [keyof OverlaySettings, string, string][] = [
-    ["ping", L("Пинг до сервера", "Ping to the server"), L("Измеряется AniBlox до адреса сервера. Близок к пингу Roblox, но не равен ему: Roblox меряет по своему протоколу.", "Measured by AniBlox to the server's address. Close to Roblox's own ping, not the same: Roblox measures over its own protocol.")],
+    ["ping", L("Пинг до сервера", "Ping to the server"), L("Измеряется AniBlox до адреса сервера. Близок к пингу Roblox, но не равен ему: Roblox меряет по своему протоколу. Если сервер не отвечает на пинг, показывается примерное значение по расстоянию, со знаком «~».", "Measured by AniBlox to the server's address. Close to Roblox's own ping, not the same: Roblox measures over its own protocol. When the server doesn't answer pings, a rough value from the distance is shown, marked \"~\".")],
     ["server", L("Состояние сервера", "Server state"), L("FPS сервера и средний пинг игроков на нём, по данным Roblox. Обновляется раз в минуту. В больших играх сервер может не найтись в списке Roblox — тогда строка не показывается.", "The server's FPS and its players' average ping, as Roblox reports them. Updated once a minute. In big games the server may be missing from Roblox's list; the row is hidden then.")],
   ];
   const corners: [OverlaySettings["corner"], string][] = [["tl", L("Слева сверху", "Top left")], ["tr", L("Справа сверху", "Top right")], ["bl", L("Слева снизу", "Bottom left")], ["br", L("Справа снизу", "Bottom right")]];

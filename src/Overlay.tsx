@@ -6,6 +6,7 @@ import { useStore } from "./store";
 interface Data {
   fps: number | null;
   ping: number | null;
+  pingRough?: boolean;
   serverFps: number | null;
   serverPing: number | null;
   showFps: boolean;
@@ -30,7 +31,8 @@ function Rows({ d }: { d: Data }) {
   const { L } = useStore();
   const rows: [string, string, string, string][] = [];
   if (d.showFps) rows.push(["fps", d.fps != null ? String(d.fps) : d.fpsMissing ? L("выкл.", "off") : "…", "FPS", tone(d.fps, 55, 30)]);
-  if (d.showPing && d.ping != null) rows.push(["ping", String(d.ping), L("мс", "ms"), tone(d.ping, 80, 160, false)]);
+  // "~": the server doesn't answer pings, the number is worked out from the distance
+  if (d.showPing) rows.push(["ping", d.ping != null ? (d.pingRough ? "~" : "") + d.ping : "…", L("мс", "ms"), tone(d.ping, 80, 160, false)]);
   // the server's state is shown only once Roblox's list has it
   if (d.showServer && d.serverFps != null) rows.push(["sfps", String(Math.round(d.serverFps)), L("FPS сервера", "server FPS"), tone(d.serverFps, 55, 40)]);
   if (d.showServer && d.serverPing != null) rows.push(["sping", String(d.serverPing), L("мс у игроков", "ms players"), tone(d.serverPing, 100, 200, false)]);
