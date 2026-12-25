@@ -1809,3 +1809,25 @@ html.is-mini .blocks__b, html.is-mini .cube, html.is-mini .pad__mark, html.is-mi
 .cat__f { animation: tabIn .45s var(--spring) both; animation-delay: calc(var(--i, 0) * 40ms); }
 .cat__f--on { animation: segOn .35s var(--spring); }
 .av__banner { animation: fadeUp .45s var(--spring) both; }
+
+/* ---------- glass: one recipe for every floating panel, as on the site ----------
+   A strong blur turns whatever lies behind into soft colour, and a tint of the theme's own
+   background (about two thirds) keeps the text readable over anything: over a white picture a
+   dark theme's glass is still dark enough for white text, a light theme's glass stays light
+   under dark text. No brightness boost: it is what washed white text out over light content. */
+:root { --glass-tint: color-mix(in srgb, var(--bg) 66%, transparent); --glass-filter: blur(22px) saturate(1.5); }
+html[style*="color-scheme: light"] { --glass-tint: color-mix(in srgb, var(--bg) 74%, transparent); --glass-filter: blur(22px) saturate(1.3); }
+.menu, .toast, .modal__box, .folder__box, .pal__box, .bell__panel, .selbar, .cpk, .tip,
+html[style*="color-scheme: dark"] .menu, html[style*="color-scheme: dark"] .toast,
+html[style*="color-scheme: light"] .menu, html[style*="color-scheme: light"] .toast {
+  background: linear-gradient(180deg, color-mix(in srgb, #fff 5%, transparent), transparent 45%), var(--glass-tint);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+}
+/* the dark layers under windows only darken, they don't blur: a layer that blurs (or keeps an
+   opacity animation applied after fading in) becomes the only thing the glass above it can see,
+   and the window's glass then blurs an empty layer instead of the app. They fade in without
+   holding the animation afterwards. */
+.modal, .pal, .folder, .lbox, .people { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+.modal:not(.modal--out), .pal:not(.pal--out), .folder:not(.folder--out), .lbox:not(.lbox--out), .people { animation-fill-mode: backwards; }
+.pal, .folder { background: color-mix(in srgb, #000 44%, transparent); }
