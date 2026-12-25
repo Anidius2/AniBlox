@@ -557,7 +557,9 @@ textarea.input { resize: vertical; width: 100%; }
 .note__body { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .note__title { font-family: Unbounded, sans-serif; font-weight: 600; font-size: 14px; }
 .note__text { font-size: 13px; color: var(--muted); display: flex; gap: 5px; min-width: 0; }
-.note__text b { color: var(--text); font-weight: 700; }
+.note__text b { color: var(--text); font-weight: 700; min-width: 0; }
+/* "играет в" never breaks: only the game's name is cut with "…" */
+.note__text i { font-style: normal; white-space: nowrap; flex-shrink: 0; }
 .note__hint { font-size: 11px; color: var(--muted); margin-top: 3px; }
 .note__btns { display: flex; gap: 8px; margin-top: 6px; }
 .btn--small { padding: 6px 16px; font-size: 12px; }

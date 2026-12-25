@@ -243,7 +243,8 @@ fn no_focus(w: &tauri::WebviewWindow) {
 }
 
 fn place(w: &tauri::WebviewWindow, area: (i32, i32, i32, i32), corner: &str) {
-    let scale = w.scale_factor().unwrap_or(1.0);
+    // the panel grows on a big screen like the launcher does
+    let scale = w.scale_factor().unwrap_or(1.0) * crate::ui::grow(w.app_handle());
     let (pw, ph) = ((W * scale) as i32, (H * scale) as i32);
     let m = (12.0 * scale) as i32;
     let (x, y, aw, ah) = area;
@@ -334,7 +335,7 @@ pub fn start(app: &AppHandle) {
                 None => {
                     let built = WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::App("index.html#overlay".into()))
                         .title("AniBlox overlay")
-                        .inner_size(W, H)
+                        .inner_size(W * crate::ui::grow(&app), H * crate::ui::grow(&app))
                         .decorations(false)
                         .transparent(true)
                         .background_color(tauri::window::Color(0, 0, 0, 0))
@@ -347,6 +348,7 @@ pub fn start(app: &AppHandle) {
                         .build();
                     match built {
                         Ok(w) => {
+                            let _ = w.set_zoom(crate::ui::grow(&app));
                             #[cfg(windows)]
                             no_focus(&w);
                             w

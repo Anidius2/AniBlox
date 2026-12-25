@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Permissions of the launcher, loading, pop-up, tray menu, uninstaller and update windows",
+  "description": "Permissions of the launcher, loading, pop-up, tray menu, in-game overlay, uninstaller and update windows",
   "windows": [
     "main",
     "splash",
@@ -9,6 +9,7 @@
     "update",
     "uninstall",
     "tray",
+    "overlay",
     "update-run"
   ],
   "permissions": [

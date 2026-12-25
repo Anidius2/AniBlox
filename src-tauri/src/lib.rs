@@ -157,6 +157,7 @@ pub fn run() {
             wishlist::start(app.handle());
             gameupdates::start(app.handle());
             catalog::watch(app.handle());
+            site::watch(app.handle());
             overlay::start(app.handle());
             jumplist::refresh(app.handle());
             shots::start(app.handle());

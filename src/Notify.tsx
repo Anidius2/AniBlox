@@ -178,7 +178,7 @@ export function Notify() {
       ) : (
         <div className="note__body">
           <span className="note__title ellipsis">{who}{f.displayName && f.displayName !== f.name && <span className="muted"> @{f.name}</span>}</span>
-          <span className="note__text">{note.own ? L("играет с другого устройства в", "is playing on another device:") : L("играет в", "is playing")} <b className="ellipsis">{f.game}</b></span>
+          <span className="note__text"><i>{note.own ? L("играет с другого устройства в", "is playing on another device:") : L("играет в", "is playing")}</i> <b className="ellipsis">{f.game}</b></span>
           <span className="note__hint">{note.joinable ? L("Зайти на сервер", "Join the server") : L("Сервер закрыт для входа", "Their server can't be joined")}</span>
         </div>
       )}

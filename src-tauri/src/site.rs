@@ -175,19 +175,39 @@ pub async fn site_profile_push(store: tauri::State<'_, crate::settings::Settings
     push(&s).await
 }
 
-/// After Roblox closes: the page's playtime and games catch up, at most every 3 hours
-/// (each update is a write, and the site's free storage allows 1000 a day for everyone).
-pub fn profile_after_session(s: crate::settings::Settings) {
-    if !s.profile.public || !site_status().verified {
-        return;
-    }
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    if now.saturating_sub(*PUSHED.lock().unwrap_or_else(|e| e.into_inner())) < 3 * 3600 {
-        return;
-    }
+/// A game ended (or AniBlox started): the page should catch up. The update itself waits for
+/// `watch`, at most one every 20 minutes, so several short games in a row make one write
+/// (the site's free storage allows 1000 writes a day for everyone) and the last one is never lost.
+static DIRTY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn profile_after_session(_s: crate::settings::Settings) {
+    DIRTY.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Sends the waiting profile update once the 20 minutes since the last one have passed.
+pub fn watch(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    let app = app.clone();
+    // the page catches up with what was played while AniBlox was closed
+    DIRTY.store(true, std::sync::atomic::Ordering::SeqCst);
     tauri::async_runtime::spawn(async move {
-        if let Err(e) = push(&s).await {
-            crate::util::log(format!("site: profile not updated: {e}"));
+        tokio::time::sleep(Duration::from_secs(90)).await;
+        loop {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            let last = *PUSHED.lock().unwrap_or_else(|e| e.into_inner());
+            if DIRTY.load(std::sync::atomic::Ordering::SeqCst) && now.saturating_sub(last) >= 20 * 60 {
+                let s = app.state::<crate::settings::SettingsStore>().get();
+                if s.profile.public && site_status().verified {
+                    match push(&s).await {
+                        Ok(()) => DIRTY.store(false, std::sync::atomic::Ordering::SeqCst),
+                        // offline or the site is busy: tried again in a minute
+                        Err(e) => crate::util::log(format!("site: profile not updated: {e}")),
+                    }
+                } else {
+                    DIRTY.store(false, std::sync::atomic::Ordering::SeqCst);
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(60)).await;
         }
     });
 }
