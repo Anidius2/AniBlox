@@ -95,7 +95,7 @@ export function SiteProfile() {
               <div className="setting">
                 <div className="setting__text">
                   <span className="strong ellipsis">{link.replace("https://", "")}</span>
-                  <span className="muted small">{L("Время и игры обновляются после закрытия Roblox, не чаще раза в 3 часа.", "Time and games update after Roblox closes, at most every 3 hours.")}</span>
+                  <span className="muted small">{L("Время и игры обновляются после игры, не позже чем через 20 минут.", "Time and games update after a game, within 20 minutes.")}</span>
                 </div>
 <div className="pf-acts">
                 <button className="btn btn--ghost btn--icon" title={L("Скопировать ссылку", "Copy link")} aria-label={L("Скопировать ссылку", "Copy link")}
