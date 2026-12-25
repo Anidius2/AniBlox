@@ -73,6 +73,7 @@ export function Overlay() {
 
 function Panel({ d }: { d: Data }) {
   const ref = useRef<HTMLDivElement | null>(null);
+  const sent = useRef("");
   const scale = d.scale > 0 ? d.scale : 1;
   const rot = d.rot || 0;
   // the window is made as big as the panel: the page tells its size (turned and scaled)
@@ -83,7 +84,10 @@ function Panel({ d }: { d: Data }) {
     const a = (rot * Math.PI) / 180, w = el.offsetWidth, h = el.offsetHeight;
     const bw = (w * Math.abs(Math.cos(a)) + h * Math.abs(Math.sin(a))) * scale;
     const bh = (w * Math.abs(Math.sin(a)) + h * Math.abs(Math.cos(a))) * scale;
-    void api.overlayBox(Math.ceil(bw), Math.ceil(bh)).catch(() => {});
+    const box = `${Math.ceil(bw)}x${Math.ceil(bh)}`;
+    if (box === sent.current) return; // told once per size, not every second
+    sent.current = box;
+    void api.overlayBox(Math.ceil(bw), Math.ceil(bh)).catch(() => { sent.current = ""; });
   });
   return (
     <div className="ovw">
@@ -196,6 +200,11 @@ function EditMode({ d, start, leaving }: { d: Data; start: Edit; leaving: boolea
   posRef.current = pos;
   const save = useCallback((p: OverlayPos = posRef.current) => void api.overlayEditMove(p.x, p.y, p.scale, p.rot).catch(() => {}), []);
   const done = useCallback(() => { save(); void api.overlayEdit(false).catch(() => {}); }, [save]);
+  // the panel goes back where it was
+  const cancel = useCallback(() => {
+    setPos(() => ({ x: start.x, y: start.y, scale: start.scale > 0 ? start.scale : 1, rot: start.rot || 0 }));
+    void api.overlayEditCancel().catch(() => {});
+  }, [setPos, start]);
   const [bump, setBump] = useState(0);
   const keys = settings?.hotkeys?.overlay || "Alt+O";
   const area = useRef<HTMLDivElement | null>(null);
@@ -208,6 +217,7 @@ function EditMode({ d, start, leaving }: { d: Data; start: Edit; leaving: boolea
         <b>{L("Положение оверлея", "Overlay position")}</b>
         <span>{L("Перетащите панель. Уголок или колёсико — размер, кружок сверху — поворот, стрелки — точная подгонка.", "Drag the panel. The corner or the wheel sets its size, the knob above turns it, arrow keys fine-tune.")}</span>
         <div className="ove__btns">
+          <button onClick={cancel}>{L("Отмена", "Cancel")}</button>
           <button onClick={reset}>{L("Сбросить размер и поворот", "Reset size and turn")}</button>
           <button className="ove__done" onClick={done}>{L("Готово", "Done")} <kbd>Esc</kbd></button>
         </div>

@@ -436,7 +436,9 @@ fn finish_edit(app: &AppHandle) {
     if let Some(w) = app.get_webview_window(LABEL) {
         clickthrough(&w, true);
         // straight back to the panel's own size, not a moment later
-        if let Some(area) = was {
+        if !crate::procs::roblox_running() {
+            let _ = w.hide();
+        } else if let Some(area) = was {
             place(&w, area, &s);
         }
     }
@@ -449,10 +451,18 @@ fn finish_edit(app: &AppHandle) {
 
 /// The page measured the panel (after a turn or a new size): its window follows.
 #[tauri::command]
-pub fn overlay_box(w: f64, h: f64) {
-    if w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0 {
-        if let Ok(mut b) = BOX.lock() {
-            *b = (w.min(2000.0), h.min(2000.0));
+pub fn overlay_box(app: AppHandle, w: f64, h: f64) {
+    if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
+        return;
+    }
+    let new = (w.min(2000.0), h.min(2000.0));
+    let changed = BOX.lock().map(|mut b| std::mem::replace(&mut *b, new) != new).unwrap_or(false);
+    // a new size (after moving it, or another row shown): the window follows at once, not a second later
+    if changed && EDIT.lock().map(|e| e.is_none()).unwrap_or(false) {
+        if let (Some(win), Some(area)) = (app.get_webview_window(LABEL), *LAST_AREA.lock().unwrap_or_else(|e| e.into_inner())) {
+            if win.is_visible().unwrap_or(false) {
+                place(&win, area, &app.state::<SettingsStore>().get().overlay);
+            }
         }
     }
 }
@@ -473,6 +483,17 @@ pub async fn overlay_edit(app: AppHandle, on: bool) {
     let editing = EDIT.lock().map(|e| e.is_some()).unwrap_or(false);
     if on != editing {
         let _ = tauri::async_runtime::spawn_blocking(move || toggle_edit(&app)).await;
+    }
+}
+
+/// "Cancel": the panel goes back where it was, nothing is saved.
+#[tauri::command]
+pub async fn overlay_edit_cancel(app: AppHandle) {
+    if EDIT.lock().map(|e| e.is_some()).unwrap_or(false) {
+        if let Ok(mut p) = PENDING.lock() {
+            *p = None;
+        }
+        let _ = tauri::async_runtime::spawn_blocking(move || finish_edit(&app)).await;
     }
 }
 
@@ -499,6 +520,8 @@ pub fn start(app: &AppHandle) {
         let mut last_ping = Instant::now() - Duration::from_secs(60);
         let (mut ping_ip, mut ping_misses, mut last_ping_try) = (String::new(), 0u32, Instant::now());
         let mut last_server = Instant::now() - Duration::from_secs(600);
+        let mut ping_job: Option<tokio::task::JoinHandle<(String, Option<(u32, bool)>)>> = None;
+        let mut server_job: Option<tokio::task::JoinHandle<(String, Option<(f64, u32)>)>> = None;
         // the server wasn't in the public list this many times: not searched again on this server
         let mut server_misses = 0u32;
         let mut last_run = Instant::now() - Duration::from_secs(600);
@@ -548,7 +571,25 @@ pub fn start(app: &AppHandle) {
             data.scale = s.scale;
             data.rot = s.rot;
 
-            if s.ping && !session.server_ip.is_empty() && last_ping.elapsed() > Duration::from_secs(2) {
+            // the ping and the server's state are measured off the loop: a slow answer (up to
+            // 1.5 s for a ping, several pages of Roblox's list) doesn't freeze the panel
+            if let Some(j) = ping_job.take_if(|j| j.is_finished()) {
+                if let Ok((ip, got)) = j.await {
+                    if ip == ping_ip {
+                        match got {
+                            Some((ms, rough)) => {
+                                if !rough {
+                                    ping_misses = 0;
+                                }
+                                data.ping = Some(ms.max(1));
+                                data.ping_rough = rough;
+                            }
+                            None => ping_misses += 1,
+                        }
+                    }
+                }
+            }
+            if s.ping && !session.server_ip.is_empty() && ping_job.is_none() && last_ping.elapsed() > Duration::from_secs(2) {
                 last_ping = Instant::now();
                 let ip = session.server_ip.clone();
                 if ip != ping_ip {
@@ -560,34 +601,39 @@ pub fn start(app: &AppHandle) {
                 }
                 if ping_misses < 5 || last_ping_try.elapsed() > Duration::from_secs(30) {
                     last_ping_try = Instant::now();
-                    let ip2 = ip.clone();
-                    match tokio::task::spawn_blocking(move || crate::servers::icmp_ping(&ip2)).await.ok().flatten() {
-                        Some(ms) => {
-                            ping_misses = 0;
-                            data.ping = Some(ms.max(1));
-                            data.ping_rough = false;
-                        }
-                        // one lost answer keeps the last number
-                        None => {
-                            ping_misses += 1;
-                            if ping_misses >= 3 && !data.ping_rough {
-                                // this server doesn't answer pings: by distance instead
-                                data.ping = crate::servers::rough_ping(&ip).await;
-                                data.ping_rough = data.ping.is_some();
-                            }
+                    // after 3 silent tries: by distance instead (asked once per server)
+                    let rough = ping_misses >= 3 && !data.ping_rough;
+                    ping_job = Some(tokio::spawn(async move {
+                        let ip2 = ip.clone();
+                        let got = tokio::task::spawn_blocking(move || crate::servers::icmp_ping(&ip2)).await.ok().flatten().map(|ms| (ms, false));
+                        let got = match got {
+                            None if rough => crate::servers::rough_ping(&ip).await.map(|ms| (ms, true)),
+                            g => g,
+                        };
+                        (ip, got)
+                    }));
+                }
+            }
+            if let Some(j) = server_job.take_if(|j| j.is_finished()) {
+                if let Ok((for_job, got)) = j.await {
+                    if for_job == job {
+                        if let Some((f, p)) = got {
+                            server_misses = 0;
+                            data.server_fps = Some(f);
+                            data.server_ping = Some(p);
+                        } else {
+                            server_misses += 1;
                         }
                     }
                 }
             }
-            if s.server && session.place_id > 0 && !job.is_empty() && server_misses < 3 && last_server.elapsed() > Duration::from_secs(60) {
+            if s.server && session.place_id > 0 && !job.is_empty() && server_job.is_none() && server_misses < 3 && last_server.elapsed() > Duration::from_secs(60) {
                 last_server = Instant::now();
-                if let Some((f, p)) = server_state(session.place_id, &job).await {
-                    server_misses = 0;
-                    data.server_fps = Some(f);
-                    data.server_ping = Some(p);
-                } else {
-                    server_misses += 1;
-                }
+                let (place, j) = (session.place_id, job.clone());
+                server_job = Some(tokio::spawn(async move {
+                    let got = server_state(place, &j).await;
+                    (j, got)
+                }));
             }
             if s.fps {
                 let reading = crate::util::read_json::<FpsNow>(&fps_file()).filter(|f| now_ms().saturating_sub(f.at) < 2500);

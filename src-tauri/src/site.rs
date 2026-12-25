@@ -198,10 +198,12 @@ pub fn watch(app: &tauri::AppHandle) {
             if DIRTY.load(std::sync::atomic::Ordering::SeqCst) && now.saturating_sub(last) >= 20 * 60 {
                 let s = app.state::<crate::settings::SettingsStore>().get();
                 if s.profile.public && site_status().verified {
-                    match push(&s).await {
-                        Ok(()) => DIRTY.store(false, std::sync::atomic::Ordering::SeqCst),
+                    // cleared before sending: a game that ends while it's being sent isn't lost
+                    DIRTY.store(false, std::sync::atomic::Ordering::SeqCst);
+                    if let Err(e) = push(&s).await {
                         // offline or the site is busy: tried again in a minute
-                        Err(e) => crate::util::log(format!("site: profile not updated: {e}")),
+                        DIRTY.store(true, std::sync::atomic::Ordering::SeqCst);
+                        crate::util::log(format!("site: profile not updated: {e}"));
                     }
                 } else {
                     DIRTY.store(false, std::sync::atomic::Ordering::SeqCst);
