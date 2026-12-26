@@ -62,6 +62,12 @@ pub struct Settings {
     pub auto_update: bool,
     /// "owner/repo" with AniBlox releases (empty = the one baked into the build)
     pub update_repo: String,
+    /// apply small signed data updates between releases (lists, texts) in the background
+    #[serde(default = "yes")]
+    pub patch_data: bool,
+    /// apply small signed code fixes between releases in the background
+    #[serde(default = "yes")]
+    pub patch_code: bool,
     pub custom_theme: CustomTheme,
     /// the window's X hides AniBlox to the tray instead of quitting
     pub close_to_tray: bool,
@@ -124,11 +130,103 @@ pub struct OverlaySettings {
     /// the panel's size (1 = normal) and turn in degrees, set in the game too
     pub scale: f64,
     pub rot: f64,
+    /// players on the server / its size (Roblox's public list)
+    pub players: bool,
+    /// the server's city and country
+    pub region: bool,
+    /// time in this game
+    pub time: bool,
+    /// the processor's and the graphics card's load, in percent
+    pub cpu: bool,
+    pub gpu: bool,
+    /// the rows in the order they're shown (ids: fps ping server players region time cpu gpu)
+    pub order: Vec<String>,
+    /// the panel's look: stack | line | plate | chips | mini | big
+    pub style: String,
+    /// AniBlox's pop-ups shown over the game while Roblox is open
+    pub notes: OverlayNotes,
+    /// rows pulled out of the panel to their own spot on the game (id → centre, 0…1 of the window)
+    pub detached: std::collections::BTreeMap<String, DetachedPos>,
+}
+
+/// A row that sits on its own, away from the panel.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DetachedPos {
+    pub x: f64,
+    pub y: f64,
+}
+
+/// Pop-ups in the game: where they come, their size and look.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OverlayNotes {
+    pub on: bool,
+    /// the card's centre, 0…1 of the Roblox window
+    pub x: f64,
+    pub y: f64,
+    pub scale: f64,
+    /// card | line | text
+    pub style: String,
+}
+
+impl Default for OverlayNotes {
+    fn default() -> Self {
+        Self { on: true, x: 0.5, y: 0.1, scale: 1.0, style: "card".into() }
+    }
+}
+
+/// Every row the panel can show, in the default order.
+pub const OVERLAY_ROWS: [&str; 8] = ["fps", "ping", "server", "players", "region", "time", "cpu", "gpu"];
+
+impl OverlaySettings {
+    /// The rows turned on, in the chosen order (unknown ids dropped, new ones added at the end).
+    pub fn rows(&self) -> Vec<String> {
+        let mut all: Vec<&str> = Vec::new();
+        for id in self.order.iter().map(|s| s.as_str()).chain(OVERLAY_ROWS) {
+            if OVERLAY_ROWS.contains(&id) && !all.contains(&id) {
+                all.push(id);
+            }
+        }
+        all.into_iter()
+            .filter(|id| match *id {
+                "fps" => self.fps,
+                "ping" => self.ping,
+                "server" => self.server,
+                "players" => self.players,
+                "region" => self.region,
+                "time" => self.time,
+                "cpu" => self.cpu,
+                "gpu" => self.gpu,
+                _ => false,
+            })
+            .map(String::from)
+            .collect()
+    }
 }
 
 impl Default for OverlaySettings {
     fn default() -> Self {
-        Self { on: false, fps: true, ping: true, server: false, corner: "tr".into(), x: -1.0, y: -1.0, scale: 1.0, rot: 0.0 }
+        Self {
+            on: false,
+            fps: true,
+            ping: true,
+            server: false,
+            corner: "tr".into(),
+            x: -1.0,
+            y: -1.0,
+            scale: 1.0,
+            rot: 0.0,
+            players: false,
+            region: false,
+            time: false,
+            cpu: false,
+            gpu: false,
+            order: Vec::new(),
+            style: "stack".into(),
+            notes: OverlayNotes::default(),
+            detached: std::collections::BTreeMap::new(),
+        }
     }
 }
 
@@ -166,6 +264,8 @@ impl Default for Settings {
             auto_clean: true,
             last_clean: 0,
             auto_update: true,
+            patch_data: true,
+            patch_code: true,
             update_repo: String::new(),
             custom_theme: CustomTheme::default(),
             close_to_tray: true,

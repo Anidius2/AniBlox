@@ -22,7 +22,6 @@ export function Activity() {
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [view, setView] = useState<"stats" | "shots">(() => (sessionStorage.getItem("aniblox.activityView") === "shots" ? "shots" : "stats"));
   useEffect(() => sessionStorage.setItem("aniblox.activityView", view), [view]);
-  const [now, setNow] = useState(Date.now() / 1000);
   // a long history is shown in pieces: hundreds of rows at once made the page stutter on the way in
   const [shown, setShown] = useState(20);
   const ru = lang === "ru";
@@ -33,11 +32,9 @@ export function Activity() {
     loadHistory();
     const a = listen<Session>("activity", (e) => setSession(e.payload));
     const h = listen("history", () => loadHistory());
-    const timer = setInterval(() => setNow(Date.now() / 1000), 20000);
     return () => {
       void a.then((f) => f());
       void h.then((f) => f());
-      clearInterval(timer);
     };
   }, [loadHistory]);
 
@@ -84,7 +81,7 @@ export function Activity() {
                 <h2 className="ellipsis">{g?.name || `Place ${session.placeId}`}</h2>
                 {g?.creator && <span className="muted small">by {g.creator}</span>}
                 <div className="facts-row">
-                  {session.since > 0 && <span className="pill"><Icon name="clock" size={13} /> {duration(now - session.since, ru)}</span>}
+                  {session.since > 0 && <LiveClock since={session.since} ru={ru} />}
                   {session.location && <span className="pill"><Icon name="globe" size={13} /> {session.location}</span>}
                   {session.privateServer && <span className="pill">{L("приватный сервер", "private server")}</span>}
                 </div>
@@ -155,6 +152,16 @@ export function Activity() {
       </>}
     </div>
   );
+}
+
+/** The time in the current game, ticking on its own so the whole page doesn't re-render for it. */
+function LiveClock({ since, ru }: { since: number; ru: boolean }) {
+  const [now, setNow] = useState(Date.now() / 1000);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now() / 1000), 20000);
+    return () => clearInterval(t);
+  }, []);
+  return <span className="pill"><Icon name="clock" size={13} /> {duration(now - since, ru)}</span>;
 }
 
 function Stats({ history }: { history: HistoryEntry[] }) {

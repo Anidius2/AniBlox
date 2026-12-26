@@ -22,6 +22,7 @@ const Notify = lazy(() => import("./Notify").then((m) => ({ default: m.Notify })
 const Update = lazy(() => import("./Update").then((m) => ({ default: m.Update })));
 const Tray = lazy(() => import("./Tray").then((m) => ({ default: m.Tray })));
 const Overlay = lazy(() => import("./Overlay").then((m) => ({ default: m.Overlay })));
+const OverlayNote = lazy(() => import("./OverlayNote").then((m) => ({ default: m.OverlayNote })));
 import { installUiSounds } from "./sfx";
 import { installSysUi } from "./sysui";
 
@@ -41,14 +42,16 @@ const notify = hash === "#notify";
 const update = hash === "#update";
 const tray = hash === "#tray";
 const overlay = hash === "#overlay";
+// AniBlox's pop-ups over the game, where the overlay's settings put them
+const ovnote = hash === "#ovnote";
 if (notify) document.documentElement.classList.add("notify-window");
 if (tray) document.documentElement.classList.add("tray-window");
-if (overlay) document.documentElement.classList.add("overlay-window");
+if (overlay || ovnote) document.documentElement.classList.add("overlay-window");
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <StoreProvider>
-      <Suspense fallback={null}>{overlay ? <Overlay /> : tray ? <Tray /> : notify ? <Notify /> : update ? <Update /> : splash ? <Splash demo={hash === "#splash-demo"} /> : <App />}</Suspense>
+      <Suspense fallback={null}>{overlay ? <Overlay /> : ovnote ? <OverlayNote /> : tray ? <Tray /> : notify ? <Notify /> : update ? <Update /> : splash ? <Splash demo={hash === "#splash-demo"} /> : <App />}</Suspense>
     </StoreProvider>
   </React.StrictMode>,
 );

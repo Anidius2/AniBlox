@@ -139,9 +139,12 @@ fn prepare(app: &AppHandle) {
     if app.get_webview_window(MENU).is_some() {
         return;
     }
+    // the pointer moving over the icon asks many times: the menu is made once
+    let Some(guard) = crate::ui::Building::claim(MENU) else { return };
     let app = app.clone();
     // built off the main thread: from there (tray events) Windows deadlocks
     std::thread::spawn(move || {
+        let _guard = guard;
         if app.get_webview_window(MENU).is_some() {
             return;
         }

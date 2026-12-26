@@ -274,6 +274,8 @@ pub async fn login(app: AppHandle, frame: Option<Vec<Vec<u8>>>) -> Res<()> {
         let _ = w.set_focus();
         return Ok(());
     }
+    // a double click on "Sign in": one window
+    let Some(_guard) = crate::ui::Building::claim("login") else { return Ok(()) };
     let url = "https://www.roblox.com/login".parse().ctx("Адрес")?;
     let win = WebviewWindowBuilder::new(&app, "login", WebviewUrl::External(url))
         .title("AniBlox — Roblox")

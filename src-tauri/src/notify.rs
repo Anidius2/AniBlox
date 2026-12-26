@@ -309,6 +309,10 @@ fn show(app: &AppHandle) {
     // two cards at the same moment must not both try to open the window
     static OPENING: Mutex<()> = Mutex::new(());
     let _guard = OPENING.lock();
+    // a game in front: over the game, where the overlay's settings put it
+    if app.get_webview_window("notify").is_none() && crate::overlay::show_note(app) {
+        return;
+    }
     if app.get_webview_window("notify").is_some() {
         let _ = app.emit_to("notify", "notify:more", ());
         return;

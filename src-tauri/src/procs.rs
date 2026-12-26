@@ -62,6 +62,44 @@ mod imp {
         BOOL(1)
     }
 
+    /// Where the process's exe is (None when Windows won't say).
+    pub fn exe_path(pid: u32) -> Option<std::path::PathBuf> {
+        use windows::core::PWSTR;
+        use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
+        unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+            let mut buf = [0u16; 1024];
+            let mut len = buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
+            let _ = CloseHandle(h);
+            ok.then(|| std::path::PathBuf::from(String::from_utf16_lossy(&buf[..len as usize])))
+        }
+    }
+
+    /// The process's command line (None when Windows won't say).
+    pub fn command_line(pid: u32) -> Option<String> {
+        use windows::Wdk::System::Threading::{NtQueryInformationProcess, PROCESSINFOCLASS};
+        use windows::Win32::Foundation::UNICODE_STRING;
+        use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+        unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+            // ProcessCommandLineInformation (60): a UNICODE_STRING followed by its text
+            let mut buf = vec![0u64; 1024];
+            let mut got = 0u32;
+            let st = NtQueryInformationProcess(h, PROCESSINFOCLASS(60), buf.as_mut_ptr() as *mut _, (buf.len() * 8) as u32, &mut got);
+            let _ = CloseHandle(h);
+            if st.is_err() {
+                return None;
+            }
+            let us = &*(buf.as_ptr() as *const UNICODE_STRING);
+            if us.Buffer.is_null() {
+                return None;
+            }
+            let text = std::slice::from_raw_parts(us.Buffer.0, us.Length as usize / 2);
+            Some(String::from_utf16_lossy(text))
+        }
+    }
+
     /// Whether the process already shows a window.
     #[allow(dead_code)]
     pub fn has_window(pid: u32) -> bool {
@@ -172,9 +210,15 @@ mod imp {
     pub fn has_game_window(_pid: u32) -> bool {
         true
     }
+    pub fn exe_path(_pid: u32) -> Option<std::path::PathBuf> {
+        None
+    }
+    pub fn command_line(_pid: u32) -> Option<String> {
+        None
+    }
 }
 
-pub use imp::{allow_foreground, bring_to_front, has_game_window, pids_of, roblox_pids, window_titles};
+pub use imp::{allow_foreground, bring_to_front, command_line, exe_path, has_game_window, pids_of, roblox_pids, window_titles};
 
 pub fn roblox_running() -> bool {
     !roblox_pids().is_empty()

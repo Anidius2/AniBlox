@@ -31,6 +31,9 @@ export interface Settings {
   autoClean: boolean;
   lastClean: number;
   autoUpdate: boolean;
+  /** apply small signed data / code updates between releases */
+  patchData: boolean;
+  patchCode: boolean;
   /** the first-start question about Roblox links and shortcuts was answered */
   linksAsked: boolean;
   importAsked: boolean;
@@ -97,7 +100,16 @@ export interface AppUpdate {
   notes: string;
   url: string;
   page: string;
+  /** a test version (0.1.7-beta): updating is optional */
+  beta?: boolean;
 }
+
+/** A version for people: "0.1.7-beta" → "0.1.7 бета". */
+export const verText = (v: string | undefined | null, ru: boolean) => {
+  if (!v) return "";
+  const [main, pre] = v.split("-", 2);
+  return pre ? `${main} ${pre.toLowerCase() === "beta" || pre.toLowerCase() === "pre" ? (ru ? "бета" : "beta") : pre}` : v;
+};
 
 export interface ModSettings {
   deathSound: "default" | "oof" | "custom";
@@ -124,7 +136,20 @@ export interface ThemeSettings {
 }
 
 /** The in-game overlay. */
-export interface OverlaySettings { on: boolean; fps: boolean; ping: boolean; server: boolean; corner: "tl" | "tr" | "bl" | "br"; x: number; y: number; scale: number; rot: number }
+export type OverlayRow = "fps" | "ping" | "server" | "players" | "region" | "time" | "cpu" | "gpu";
+export type OverlayStyle = "stack" | "line" | "plate" | "chips" | "mini" | "big";
+export type NoteStyle = "card" | "line" | "text";
+export interface OverlaySettings {
+  on: boolean; fps: boolean; ping: boolean; server: boolean; corner: "tl" | "tr" | "bl" | "br"; x: number; y: number; scale: number; rot: number;
+  players: boolean; region: boolean; time: boolean; cpu: boolean; gpu: boolean;
+  /** the rows in the order they're shown */
+  order: OverlayRow[];
+  style: OverlayStyle;
+  /** AniBlox's pop-ups over the game */
+  notes: { on: boolean; x: number; y: number; scale: number; style: NoteStyle };
+  /** rows pulled out of the panel to their own spot (id → centre, 0…1 of the game window) */
+  detached: Record<string, { x: number; y: number }>;
+}
 
 /** The public profile page on aniblox.pages.dev/u/<name>. */
 export interface ProfileSettings { public: boolean; hours: boolean; top: boolean; recent: boolean; favs: boolean; bg: string }
@@ -571,9 +596,10 @@ export const api = {
   avatarOwned: (assetIds: number[]) => invoke<number[]>("avatar_owned", { assetIds }),
   overlayFpsStatus: () => invoke<{ ready: boolean }>("overlay_fps_status"),
   overlayBox: (w: number, h: number) => invoke<void>("overlay_box", { w, h }),
-  overlayEditMove: (x: number, y: number, scale: number, rot: number) => invoke<void>("overlay_edit_move", { x, y, scale, rot }),
+  overlayEditMove: (x: number, y: number, scale: number, rot: number, what?: "note") => invoke<void>("overlay_edit_move", { x, y, scale, rot, what: what ?? null }),
   overlayEdit: (on: boolean) => invoke<void>("overlay_edit", { on }),
   overlayEditCancel: () => invoke<void>("overlay_edit_cancel"),
+  overlayEditDetached: (map: Record<string, { x: number; y: number }>) => invoke<void>("overlay_edit_detached", { map }),
   overlayEditState: () => invoke<{ on: boolean; x: number; y: number; scale: number; rot: number } | null>("overlay_edit_state"),
   overlayFpsSetup: () => invoke<{ ready: boolean }>("overlay_fps_setup"),
   overlayFpsRemove: () => invoke<{ ready: boolean }>("overlay_fps_remove"),

@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { open, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { api, bytes, type CacheInfo } from "../api";
+import { api, bytes, type CacheInfo, verText } from "../api";
 import { Icon } from "../components/Icon";
 import { isBusy, phaseText, useStore } from "../store";
 import { themes } from "../themes";
@@ -46,6 +46,20 @@ export function SettingsPage() {
     window.addEventListener("aniblox:settings-tab", on);
     return () => window.removeEventListener("aniblox:settings-tab", on);
   }, []);
+
+  // the line under the active tab slides to it, like on the site
+  const nav = useRef<HTMLElement | null>(null);
+  const [ink, setInk] = useState({ left: 0, width: 0 });
+  useLayoutEffect(() => {
+    const move = () => {
+      const on = nav.current?.querySelector<HTMLElement>(".subtab--on");
+      if (on) setInk({ left: on.offsetLeft, width: on.offsetWidth });
+    };
+    move();
+    const ro = new ResizeObserver(move);
+    if (nav.current) ro.observe(nav.current);
+    return () => ro.disconnect();
+  }, [tab, lang]);
 
   const loadCache = () => void api.cacheInfo().then(setCache).catch(() => {});
   useEffect(loadCache, []);
@@ -137,10 +151,11 @@ export function SettingsPage() {
   return (
     <div className="page">
       <div className="headline"><h1>{t("set.title")}</h1></div>
-      <nav className="subtabs">
-        {([["look", t("set.look")], ["profile", L("Профиль", "Profile")], ["overlay", L("Оверлей", "Overlay")], ["graphics", L("Графика Roblox", "Roblox graphics")], ["roblox", t("set.roblox")], ["notify", L("Уведомления", "Notifications")], ["discord", "Discord"], ["keys", L("Клавиши", "Hotkeys")], ["cache", t("set.cache")], ["net", L("Сеть", "Network")], ["updates", L("Обновления", "Updates")], ["about", t("set.about")]] as const).map(([id, label]) => (
+      <nav className="subtabs" ref={nav}>
+        {([["look", t("set.look")], ["profile", L("Профиль", "Profile")], ["overlay", L("Оверлей", "Overlay")], ["graphics", L("Графика", "Graphics")], ["roblox", t("set.roblox")], ["notify", L("Уведомления", "Notifications")], ["discord", "Discord"], ["keys", L("Клавиши", "Hotkeys")], ["cache", t("set.cache")], ["net", L("Сеть", "Network")], ["updates", L("Обновления", "Updates")], ["about", t("set.about")]] as const).map(([id, label]) => (
           <button key={id} className={`subtab ${tab === id ? "subtab--on" : ""}`} onClick={(e) => { setTab(id); e.currentTarget.scrollIntoView({ inline: "nearest", block: "nearest", behavior: "smooth" }); }}>{label}</button>
         ))}
+        <span className="subtabs__ink" style={{ transform: `translateX(${ink.left}px)`, width: ink.width }} />
       </nav>
 
       {tab === "look" && <section className="tile">
@@ -307,7 +322,7 @@ export function SettingsPage() {
       </section>}
 
       {tab === "about" && <section className="tile">
-        <p className="muted">AniBlox {status?.appVersion} · {L("лаунчер Roblox от Anidius", "a Roblox launcher by Anidius")}</p>
+        <p className="muted">AniBlox {verText(status?.appVersion, lang === "ru")} · {L("лаунчер Roblox от Anidius", "a Roblox launcher by Anidius")}</p>
         <div className="row">
           <button className="btn btn--ghost" onClick={() => void api.openFolder("data").catch(fail)}><Icon name="folder" size={16} /> {t("set.data")}</button>
         </div>

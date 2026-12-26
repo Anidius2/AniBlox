@@ -109,13 +109,39 @@ pub fn window_bg(hex: String) {
 }
 
 /// The main launcher window.
+/// A window being made right now. The check "is it open?" and the making are apart (the making
+/// runs on its own thread), so two quick calls both saw "not open" and made two windows.
+pub(crate) struct Building(&'static str);
+
+static BUILDING: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+
+impl Building {
+    pub(crate) fn claim(label: &'static str) -> Option<Self> {
+        let mut b = BUILDING.lock().unwrap_or_else(|e| e.into_inner());
+        if b.contains(&label) {
+            return None;
+        }
+        b.push(label);
+        Some(Self(label))
+    }
+}
+
+impl Drop for Building {
+    fn drop(&mut self) {
+        BUILDING.lock().unwrap_or_else(|e| e.into_inner()).retain(|l| *l != self.0);
+    }
+}
+
 pub fn open_main(app: &AppHandle) {
     if app.get_webview_window("main").is_some() {
         return focus(app, "main");
     }
+    // already being made (a shortcut clicked many times): the window comes once
+    let Some(guard) = Building::claim("main") else { return };
     let app = app.clone();
     // built off the main thread: from there (tray clicks, sync commands) Windows deadlocks
     std::thread::spawn(move || {
+        let _guard = guard;
         // the opening size grows with the screen and never runs past it (a 720p laptop)
         let (mut w, mut h) = (1100.0, 700.0);
         if let Ok(Some(m)) = app.primary_monitor() {
@@ -150,9 +176,11 @@ pub fn open_splash(app: &AppHandle, demo: bool) {
     if app.get_webview_window("splash").is_some() {
         return focus(app, "splash");
     }
+    let Some(guard) = Building::claim("splash") else { return };
     let page = if demo { "index.html#splash-demo" } else { "index.html#splash" };
     let app = app.clone();
     std::thread::spawn(move || {
+        let _guard = guard;
         let g = grow(&app);
         let built = WebviewWindowBuilder::new(&app, "splash", WebviewUrl::App(page.into()))
             .title("AniBlox")
@@ -180,8 +208,10 @@ pub fn open_update(app: &AppHandle) {
     if app.get_webview_window("update").is_some() {
         return focus(app, "update");
     }
+    let Some(guard) = Building::claim("update") else { return };
     let app = app.clone();
     std::thread::spawn(move || {
+        let _guard = guard;
         let g = grow(&app);
         let built = WebviewWindowBuilder::new(&app, "update", WebviewUrl::App("index.html#update".into()))
             .title("AniBlox")

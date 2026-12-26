@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { api, type Logged } from "../api";
+import { api, type Logged, verText } from "../api";
 import { usePresence } from "../presence";
 import { useStore } from "../store";
 import { Icon } from "./Icon";
@@ -83,7 +83,7 @@ export function Bell() {
       act = () => { setFocusMod(md.id); go("mods"); };
     } else if (n.update) {
       icon = "upload";
-      title = L(`Вышел AniBlox ${n.update.version}`, `AniBlox ${n.update.version} is out`);
+      title = n.update.beta ? L(`Бета AniBlox ${verText(n.update.version, true)}`, `AniBlox ${verText(n.update.version, false)}`) : L(`Вышел AniBlox ${n.update.version}`, `AniBlox ${n.update.version} is out`);
       text = L("Открыть", "Open");
       act = () => void api.openUpdateWindow().catch(fail);
     } else return null;

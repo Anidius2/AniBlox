@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, type AppUpdate, type Companion, type NetReport, type RobloxSettings } from "../api";
+import { api, type AppUpdate, type Companion, type NetReport, type RobloxSettings, verText } from "../api";
 import { ColorPick } from "../components/ColorPick";
 import { Icon } from "../components/Icon";
 import { NumStep } from "../components/NumStep";
@@ -180,7 +180,7 @@ export function RobloxGraphics() {
 
 /** AniBlox updates (GitHub Releases of the built-in repo). */
 export function Updates() {
-  const { L, settings, update, fail, toast, status } = useStore();
+  const { L, lang, settings, update, fail, toast, status } = useStore();
   const [found, setFound] = useState<AppUpdate | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   if (!settings) return null;
@@ -202,13 +202,23 @@ export function Updates() {
         <span className="strong">{L("Проверять обновления при запуске", "Check for updates on start")}</span>
         <Toggle on={settings.autoUpdate} label="auto update" onChange={(v) => void update({ autoUpdate: v })} />
       </div>
+      <div className="setting setting--col">
+        <div className="setting__text">
+          <span className="strong">{L("Небольшие обновления в фоне", "Small updates in the background")}</span>
+          <span className="muted small">{L("Между версиями AniBlox может сам подтягивать небольшие поправки, не переустанавливаясь. Загружается только то, что подписано ключом AniBlox; остальное игнорируется.", "Between releases AniBlox can pull small fixes on its own, without reinstalling. Only what is signed with AniBlox's key is taken; anything else is ignored.")}</span>
+        </div>
+        <div className="subset">
+          <label className="check"><input type="checkbox" checked={settings.patchData ?? true} onChange={(e) => void update({ patchData: e.target.checked })} /> {L("Данные (списки, тексты)", "Data (lists, texts)")}</label>
+          <label className="check"><input type="checkbox" checked={settings.patchCode ?? true} onChange={(e) => void update({ patchCode: e.target.checked })} /> {L("Код (исправления)", "Code (fixes)")}</label>
+        </div>
+      </div>
       <div className="setting">
-        <span className="muted">AniBlox {status?.appVersion}</span>
+        <span className="muted">AniBlox {verText(status?.appVersion, lang === "ru")}</span>
         <div className="row">
           <button className="btn btn--ghost" disabled={busy} onClick={() => void check()}><Icon name="refresh" size={16} /> {L("Проверить сейчас", "Check now")}</button>
           {found && (
             <button className="btn" onClick={() => void api.openUpdateWindow().catch(fail)} disabled={!found.url}>
-              {L(`Обновить до ${found.version}`, `Update to ${found.version}`)}
+              {found.beta ? L(`Бета ${verText(found.version, true)}`, `Beta ${verText(found.version, false)}`) : L(`Обновить до ${found.version}`, `Update to ${found.version}`)}
             </button>
           )}
         </div>

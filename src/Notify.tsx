@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
-import { api, type Note } from "./api";
+import { api, type Note, verText } from "./api";
 import { useStore } from "./store";
 import { Icon } from "./components/Icon";
 import { sfx } from "./sfx";
@@ -73,8 +73,8 @@ export function Notify() {
       <div className={`note note--click ${leaving ? "note--out" : ""}`} onMouseEnter={() => (hover.current = true)} onMouseLeave={() => (hover.current = false)} onClick={open}>
         <div className="note__avatar note__avatar--brand"><span className="note__mark note__mark--big"><span /><span /><span /><span /></span></div>
         <div className="note__body">
-          <span className="note__title">{L("Вышел AniBlox", "AniBlox")} {note.update.version}{L("", " is out")}</span>
-          <span className="note__hint">{L("Открыть список изменений", "Open the changelog")}</span>
+          <span className="note__title">{note.update.beta ? L(`Бета AniBlox ${verText(note.update.version, true)}`, `AniBlox ${verText(note.update.version, false)}`) : L(`Вышел AniBlox ${note.update.version}`, `AniBlox ${note.update.version} is out`)}</span>
+          <span className="note__hint">{note.update.beta ? L("Тестовая версия, обновляться не обязательно", "A test version, updating is optional") : L("Открыть список изменений", "Open the changelog")}</span>
         </div>
         <button className="note__x" aria-label={L("Закрыть", "Close")} onClick={(e) => { e.stopPropagation(); dismiss(); }}><Icon name="close" size={14} /></button>
         <span className="note__bar" style={{ animationDuration: `${UPDATE_MS}ms` }} />

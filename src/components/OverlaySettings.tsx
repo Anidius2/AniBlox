@@ -1,12 +1,23 @@
-import { useEffect, useState } from "react";
-import { api, type OverlaySettings } from "../api";
+import { useEffect, useRef, useState } from "react";
+import { api, type NoteStyle, type OverlayRow, type OverlaySettings, type OverlayStyle } from "../api";
 import { useStore } from "../store";
 import { Toggle } from "../pages/SettingsParts";
 import { Icon } from "./Icon";
+import { OVERLAY_SAMPLE, PanelBody } from "../Overlay";
+import { NoteCard, SAMPLE_NOTE } from "../OverlayNote";
+
+const ALL_ROWS: OverlayRow[] = ["fps", "ping", "server", "players", "region", "time", "cpu", "gpu"];
+
+/** The rows in the chosen order, every one of them (new ones at the end). */
+const ordered = (o: OverlaySettings): OverlayRow[] => {
+  const out: OverlayRow[] = [];
+  for (const id of [...(o.order ?? []), ...ALL_ROWS]) if (ALL_ROWS.includes(id) && !out.includes(id)) out.push(id);
+  return out;
+};
 
 /** Settings → Overlay: small numbers over the game, each one on or off. */
 export function OverlaySettingsTile() {
-  const { L, settings, update, fail, toast } = useStore();
+  const { L, lang, settings, update, fail, toast } = useStore();
   const [helper, setHelper] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => void api.overlayFpsStatus().then((s) => setHelper(s.ready)).catch(() => setHelper(false)), []);
@@ -40,10 +51,22 @@ export function OverlaySettingsTile() {
     }
   };
 
-  const rows: [keyof OverlaySettings, string, string][] = [
-    ["ping", L("Пинг до сервера", "Ping to the server"), L("Измеряется AniBlox до адреса сервера. Близок к пингу Roblox, но не равен ему: Roblox меряет по своему протоколу. Если сервер не отвечает на пинг, показывается примерное значение по расстоянию, со знаком «~».", "Measured by AniBlox to the server's address. Close to Roblox's own ping, not the same: Roblox measures over its own protocol. When the server doesn't answer pings, a rough value from the distance is shown, marked \"~\".")],
-    ["server", L("Состояние сервера", "Server state"), L("FPS сервера и средний пинг игроков на нём, по данным Roblox. Обновляется раз в минуту. В больших играх сервер может не найтись в списке Roblox — тогда строка не показывается.", "The server's FPS and its players' average ping, as Roblox reports them. Updated once a minute. In big games the server may be missing from Roblox's list; the row is hidden then.")],
-  ];
+  const info: Record<OverlayRow, [string, string]> = {
+    fps: ["FPS", L("Кадры в секунду в игре.", "Frames per second in the game.")],
+    ping: [L("Пинг до сервера", "Ping to the server"), L("Измеряется AniBlox до адреса сервера. Близок к пингу Roblox, но не равен ему: Roblox меряет по своему протоколу. Если сервер не отвечает на пинг, показывается примерное значение по расстоянию, со знаком «~».", "Measured by AniBlox to the server's address. Close to Roblox's own ping, not the same: Roblox measures over its own protocol. When the server doesn't answer pings, a rough value from the distance is shown, marked \"~\".")],
+    server: [L("Состояние сервера", "Server state"), L("FPS сервера и средний пинг игроков на нём, по данным Roblox. Обновляется раз в минуту. В больших играх сервер может не найтись в списке Roblox — тогда строка не показывается.", "The server's FPS and its players' average ping, as Roblox reports them. Updated once a minute. In big games the server may be missing from Roblox's list; the row is hidden then.")],
+    players: [L("Игроки на сервере", "Players on the server"), L("Сколько игроков на сервере и сколько он вмещает, по данным Roblox. Обновляется раз в минуту; если сервера нет в списке Roblox, строка не показывается.", "How many players are on the server and how many it holds, as Roblox reports. Updated once a minute; hidden when the server isn't in Roblox's list.")],
+    region: [L("Регион сервера", "Server region"), L("Город и страна сервера, по его адресу.", "The server's city and country, from its address.")],
+    time: [L("Время в игре", "Time in the game"), L("Сколько идёт текущая игра.", "How long the current game has been going.")],
+    cpu: [L("Загрузка процессора", "Processor load"), L("Всего компьютера, в процентах.", "The whole computer, in percent.")],
+    gpu: [L("Загрузка видеокарты", "Graphics card load"), L("Всеми программами, как в Диспетчере задач.", "By all programs, like in Task Manager.")],
+  };
+  const looks: [OverlayStyle, string][] = [["stack", L("Столбик", "Stack")], ["line", L("Строка", "Line")], ["plate", L("Плашка", "Plate")], ["chips", L("Чипы", "Chips")], ["mini", L("Мини", "Mini")], ["big", L("Крупный", "Big")]];
+  const noteLooks: [NoteStyle, string][] = [["card", L("Карточка", "Card")], ["line", L("Строка", "Line")], ["text", L("Текст", "Text")]];
+  const order = ordered(o);
+  const shown = order.filter((id) => o[id]);
+  const notes = o.notes ?? { on: true, x: 0.5, y: 0.1, scale: 1, style: "card" as NoteStyle };
+
   const corners: [OverlaySettings["corner"], string][] = [["tl", L("Слева сверху", "Top left")], ["tr", L("Справа сверху", "Top right")], ["bl", L("Слева снизу", "Bottom left")], ["br", L("Справа снизу", "Bottom right")]];
 
   return (
@@ -57,12 +80,26 @@ export function OverlaySettingsTile() {
       </div>
       {o.on && (
         <>
-          <div className="setting">
+          <div className="setting setting--col">
             <div className="setting__text">
-              <span className="strong">FPS</span>
-              <span className="muted small">{L("Кадры в секунду в игре.", "Frames per second in the game.")}</span>
+              <span className="strong">{L("Вид", "Look")}</span>
+              <span className="muted small">{L("Как выглядит панель. На примерах — те строки, что включены ниже.", "How the panel looks. The samples show the rows turned on below.")}</span>
             </div>
-            <Toggle on={o.fps} label="fps" onChange={(v) => set({ fps: v })} />
+            <div className="ovlooks">
+              {looks.map(([id, label], i) => (
+                <button key={id} className={`ovlook ${o.style === id ? "ovlook--on" : ""}`} style={{ ["--i" as string]: i }} onClick={() => set({ style: id })}>
+                  <span className="ovlook__view"><PanelBody d={{ ...OVERLAY_SAMPLE, rows: (shown.length ? shown : ["fps"]).slice(0, id === "line" || id === "chips" ? 3 : 4), style: id }} /></span>
+                  <span className="ovlook__name">{label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="setting setting--col">
+            <div className="setting__text">
+              <span className="strong">{L("Что показывать", "What to show")}</span>
+              <span className="muted small">{L("Порядок меняется перетаскиванием за ручку слева.", "Drag the handle on the left to change the order.")}</span>
+            </div>
+            <RowList order={order} on={(id) => Boolean(o[id])} info={info} onToggle={(id, v) => set({ [id]: v })} onOrder={(ids) => set({ order: ids })} />
           </div>
           {o.fps && helper === false && (
             <div className="ovnote">
@@ -82,15 +119,6 @@ export function OverlaySettingsTile() {
               <button className="btn btn--ghost" disabled={busy} onClick={() => void remove()}>{L("Удалить задание", "Remove the task")}</button>
             </div>
           )}
-          {rows.map(([k, t, d]) => (
-            <div className="setting" key={k}>
-              <div className="setting__text">
-                <span className="strong">{t}</span>
-                <span className="muted small">{d}</span>
-              </div>
-              <Toggle on={Boolean(o[k])} label={k} onChange={(v) => set({ [k]: v })} />
-            </div>
-          ))}
           <div className="setting">
             <div className="setting__text">
               <span className="strong">{L("Положение", "Position")}</span>
@@ -112,9 +140,82 @@ export function OverlaySettingsTile() {
               ))}
             </div>
           </div>
+          <div className="setting">
+            <div className="setting__text">
+              <span className="strong">{L("Уведомления в игре", "Pop-ups in the game")}</span>
+              <span className="muted small">{L(`Пока открыта игра, уведомления AniBlox (друг зашёл в игру, обновления) приходят поверх неё, а не в угол экрана. Мышь они не перехватывают. Место и размер — кнопкой «Настроить» выше или ${keys} в игре.`, `While a game is open, AniBlox's pop-ups (a friend started playing, updates) come over it instead of the screen corner. They don't take the mouse. Place and size: "Set up" above, or ${keys} in the game.`)}</span>
+            </div>
+            <Toggle on={notes.on} label="notes" onChange={(v) => set({ notes: { ...notes, on: v } })} />
+          </div>
+          {notes.on && (
+            <div className="setting setting--col">
+              <div className="setting__text">
+                <span className="strong">{L("Вид уведомлений", "Pop-up look")}</span>
+              </div>
+              <div className="ovlooks ovlooks--notes">
+                {noteLooks.map(([id, label], i) => (
+                  <button key={id} className={`ovlook ${notes.style === id ? "ovlook--on" : ""}`} style={{ ["--i" as string]: i }} onClick={() => set({ notes: { ...notes, style: id } })}>
+                    <span className="ovlook__view"><span className="gnbox"><NoteCard note={SAMPLE_NOTE(lang === "ru")} look={id} /></span></span>
+                    <span className="ovlook__name">{label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </>
       )}
     </section>
   );
 }
 
+
+/** The panel's rows: on/off, and their order by dragging the handle. */
+function RowList({ order, on, info, onToggle, onOrder }: {
+  order: OverlayRow[]; on: (id: OverlayRow) => boolean; info: Record<OverlayRow, [string, string]>;
+  onToggle: (id: OverlayRow, v: boolean) => void; onOrder: (ids: OverlayRow[]) => void;
+}) {
+  const [list, setList] = useState(order);
+  const [dragging, setDragging] = useState<OverlayRow | null>(null);
+  const box = useRef<HTMLDivElement | null>(null);
+  // a new order from the settings (another window, undo): shown, unless a drag is on
+  const key = order.join();
+  useEffect(() => { if (!dragging) setList(order); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const grab = (id: OverlayRow) => (e: React.PointerEvent) => {
+    e.preventDefault();
+    setDragging(id);
+    let cur = list;
+    const move = (ev: PointerEvent) => {
+      const items = [...(box.current?.querySelectorAll<HTMLElement>(".ovrow") ?? [])];
+      // the place: after every row whose middle is above the pointer
+      let at = 0;
+      items.forEach((el) => { const r = el.getBoundingClientRect(); if (el.dataset.id !== id && ev.clientY > r.top + r.height / 2) at++; });
+      const rest = cur.filter((x) => x !== id);
+      const next = [...rest.slice(0, at), id, ...rest.slice(at)];
+      if (next.join() !== cur.join()) { cur = next; setList(next); }
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      setDragging(null);
+      if (cur.join() !== order.join()) onOrder(cur);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+
+  return (
+    <div className="ovrows" ref={box}>
+      {list.map((id) => (
+        <div key={id} data-id={id} className={`ovrow ${dragging === id ? "ovrow--drag" : ""} ${on(id) ? "" : "ovrow--off"}`}>
+          <button className="ovrow__grip" onPointerDown={grab(id)} aria-label="↕"><i /><i /><i /></button>
+          <div className="setting__text">
+            <span className="strong">{info[id][0]}</span>
+            <span className="muted small">{info[id][1]}</span>
+          </div>
+          <Toggle on={on(id)} label={id} onChange={(v) => onToggle(id, v)} />
+        </div>
+      ))}
+    </div>
+  );
+}

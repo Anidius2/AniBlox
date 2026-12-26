@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Permissions of the launcher, loading, pop-up, tray menu, in-game overlay, uninstaller and update windows",
+  "description": "Permissions of the launcher, loading, pop-up, tray menu, in-game overlay and its pop-ups, uninstaller and update windows",
   "windows": [
     "main",
     "splash",
@@ -10,6 +10,7 @@
     "uninstall",
     "tray",
     "overlay",
+    "ovnote",
     "update-run"
   ],
   "permissions": [

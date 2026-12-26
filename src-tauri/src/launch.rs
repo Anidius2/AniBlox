@@ -298,6 +298,10 @@ fn watch(app: &AppHandle, since: u64) {
                 }
             }
         };
+        // a game window was seen during this watch: a game was played
+        let mut played = false;
+        // AniBlox's own Roblox folder (games start from there)
+        let ours = crate::deploy::versions_dir(&app.state::<SettingsStore>().get()).to_string_lossy().to_lowercase();
         while procs::roblox_running() {
             let fully = app.state::<SettingsStore>().get().close_roblox_fully;
             let pids = procs::roblox_pids();
@@ -312,10 +316,26 @@ fn watch(app: &AppHandle, since: u64) {
                 let e = seen.entry(pid).or_insert((false, 0));
                 if procs::has_game_window(pid) {
                     *e = (true, 0);
+                    played = true;
                 } else {
                     e.1 += 1;
+                    // Roblox now ends the game's process and starts a new one in the tray from its
+                    // own install (AppData\Local\Roblox), not from AniBlox's folder: after a game,
+                    // such a process without a window is closed as fast as the old kind
+                    let foreign = played && procs::exe_path(pid).map(|p| !p.to_string_lossy().to_lowercase().starts_with(&ours)).unwrap_or(false);
+                    // and only one that isn't starting a game: a game launched past AniBlox (links
+                    // not handled) carries a roblox-player: link or a join ticket; the tray one
+                    // carries neither. Its command line unknown: only when AniBlox handles links
+                    let foreign = foreign
+                        && match procs::command_line(pid) {
+                            Some(c) => {
+                                let c = c.to_lowercase();
+                                !(c.contains("roblox-player:") || c.contains("-t ") || c.contains("--authenticationticket") || c.contains("-j ") || c.contains("--joinscripturl"))
+                            }
+                            None => app.state::<SettingsStore>().get().handle_links,
+                        };
                     // had a window and lost it (6 s), or never showed one long after the start
-                    let tray = (e.0 && e.1 >= 2) || (!e.0 && e.1 >= 20 && started.elapsed() > Duration::from_secs(60));
+                    let tray = (e.0 && e.1 >= 2) || (foreign && e.1 >= 3) || (!e.0 && e.1 >= 20 && started.elapsed() > Duration::from_secs(60));
                     if fully && tray {
                         crate::util::log(format!("Roblox {pid} left in the tray: closing it"));
                         procs::end(pid);

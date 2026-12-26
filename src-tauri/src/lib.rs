@@ -19,6 +19,8 @@ mod catalog;
 mod theme;
 mod multi;
 mod notify;
+mod one;
+mod patch;
 mod overlay;
 mod procs;
 mod protocol;
@@ -77,6 +79,10 @@ pub fn run() {
     if uninstall::intercept(context) {
         return;
     }
+    // AniBlox is already open (also with other admin rights): this start goes to it and ends
+    if one::another_running(&context().config().identifier) {
+        return;
+    }
     let app = tauri::Builder::default()
         // a second start goes to the running AniBlox: a link starts a launch, otherwise the window opens
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| match link_arg(args.clone()) {
@@ -121,6 +127,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
+            // a start without admin rights can still hand over to this one, if it has them
+            one::accept_from_all(&app.config().identifier);
             let store = settings::SettingsStore::load();
             let handle_links = store.get().handle_links;
             if store.get().multi_instance && !procs::roblox_running() {
@@ -164,6 +172,7 @@ pub fn run() {
             studio::start(app.handle());
             hotkeys::reload(app.handle());
             system::check_on_start(app.handle());
+            patch::check_on_start(app.handle());
             launch::watch_if_running(app.handle());
             Ok(())
         })
@@ -174,6 +183,7 @@ pub fn run() {
             overlay::overlay_edit,
             overlay::overlay_edit_state,
             overlay::overlay_edit_cancel,
+            overlay::overlay_edit_detached,
             site::site_status,
             overlay::overlay_fps_status,
             overlay::overlay_fps_setup,

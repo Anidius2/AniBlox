@@ -6,3 +6,8 @@ src-tauri/gen/
 dev-log.txt
 installer/target/
 installer/gen/
+
+# signing key — never commit
+*.key
+*.key.pub
+aniblox.key*

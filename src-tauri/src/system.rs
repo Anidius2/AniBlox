@@ -204,13 +204,15 @@ pub struct AppUpdate {
     pub notes: String,
     pub url: String,
     pub page: String,
+    /// a test version (0.1.7-beta): offered, but updating is optional
+    pub beta: bool,
 }
 
 /// Where AniBlox releases are published (GitHub "owner/repo"; must be public).
 const UPDATE_REPO: &str = "Anidius2/AniBlox";
 /// The AniBlox site: it reads the releases from GitHub once for everybody and keeps them for a
 /// few minutes, so players never hit GitHub's limit of 60 requests an hour.
-const SITE: &str = "https://aniblox.pages.dev";
+pub const SITE: &str = "https://aniblox.pages.dev";
 
 /// The site serves the official repo only; a fork set in settings.json talks to GitHub directly.
 fn uses_site(repo: &str) -> bool {
@@ -259,8 +261,23 @@ async fn latest_site(ru: bool) -> Res<Option<Release>> {
     let mine = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
     let url = v[mine].as_str().or_else(|| v["x64"].as_str()).unwrap_or("").to_string();
     let page = v["page"].as_str().unwrap_or(SITE).to_string();
+    // a newer test version, offered as optional
+    if let Some(b) = v["beta"].as_object() {
+        let bv = b.get("version").and_then(|x| x.as_str()).unwrap_or("").trim_start_matches('v').to_string();
+        let burl = b.get(mine).or_else(|| b.get("x64")).and_then(|x| x.as_str()).unwrap_or("").to_string();
+        if !bv.is_empty() && !burl.is_empty() {
+            if let Ok(mut l) = SITE_BETA.lock() {
+                *l = Some((bv, site_notes(&v["beta"], ru), vec![burl], page.clone()));
+            }
+        }
+    } else if let Ok(mut l) = SITE_BETA.lock() {
+        *l = None;
+    }
     Ok(Some((version.trim_start_matches('v').to_string(), site_notes(&v, ru), vec![url].into_iter().filter(|u| !u.is_empty()).collect(), page)))
 }
+
+/// The test version the site named in its last answer.
+static SITE_BETA: std::sync::Mutex<Option<Release>> = std::sync::Mutex::new(None);
 
 fn repo(store: &SettingsStore) -> Option<String> {
     // a repo in settings.json still wins: handy for testing a fork, not shown in the interface
@@ -270,9 +287,28 @@ fn repo(store: &SettingsStore) -> Option<String> {
     valid.then_some(r)
 }
 
+/// a is a later version than b. A test version comes before its release: 0.1.6 < 0.1.7-beta < 0.1.7.
 fn newer(a: &str, b: &str) -> bool {
-    let p = |s: &str| s.trim_start_matches('v').split('.').map(|x| x.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
-    p(a) > p(b)
+    let p = |s: &str| {
+        let s = s.trim().trim_start_matches('v');
+        let (main, pre) = s.split_once('-').unwrap_or((s, ""));
+        let nums = main.split('.').map(|x| x.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
+        // no test part sorts after any test part
+        (nums, pre.is_empty(), pre.to_string())
+    };
+    let (an, ar, ap) = p(a);
+    let (bn, br, bp) = p(b);
+    let len = an.len().max(bn.len());
+    let pad = |mut v: Vec<u64>| {
+        v.resize(len, 0);
+        v
+    };
+    (pad(an), ar, ap) > (pad(bn), br, bp)
+}
+
+/// A version like 0.1.7-beta: a test one.
+pub fn is_beta(v: &str) -> bool {
+    v.contains('-')
 }
 
 /// The installer for this PC's processor: releases carry an x64 and an ARM64 one.
@@ -310,16 +346,24 @@ pub async fn check_app_update(store: tauri::State<'_, SettingsStore>) -> Res<Opt
             },
         },
     };
-    if version.is_empty() || !newer(&version, env!("CARGO_PKG_VERSION")) {
-        return Ok(None);
-    }
+    let mine = env!("CARGO_PKG_VERSION");
+    // the release when it's newer; otherwise a newer test version, if the site has one
+    let (version, notes, urls, page) = if !version.is_empty() && newer(&version, mine) {
+        (version, notes, urls, page)
+    } else {
+        match SITE_BETA.lock().ok().and_then(|b| b.clone()).filter(|b| newer(&b.0, mine)) {
+            Some(b) => b,
+            None => return Ok(None),
+        }
+    };
     let mut notes = notes_in(&notes, ru);
     if is_stub(&notes) {
         if let Some(n) = changelog_file(&version, ru).await {
             notes = n;
         }
     }
-    let u = AppUpdate { version, notes: notes.chars().take(4000).collect(), url: pick_installer(&urls).unwrap_or_default(), page };
+    let beta = is_beta(&version);
+    let u = AppUpdate { version, notes: notes.chars().take(4000).collect(), url: pick_installer(&urls).unwrap_or_default(), page, beta };
     remember_update(Some(u.clone()));
     Ok(Some(u))
 }

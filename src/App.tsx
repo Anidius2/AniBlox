@@ -9,7 +9,7 @@ import { Bell } from "./components/Bell";
 import { SelectionBar } from "./components/SelectionBar";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
-import { api, errText, studio, type Accounts, type StudioInstallProgress, type StudioStatus } from "./api";
+import { api, errText, studio, type Accounts, type StudioInstallProgress, type StudioStatus, verText } from "./api";
 import { isBusy, phaseText, PAGE_ORDER, PLAY_PAGES, STUDIO_PAGES, useStore, type Page } from "./store";
 import { Icon } from "./components/Icon";
 import { Blocks, Brandmark } from "./components/Blocks";
@@ -311,7 +311,7 @@ function StatusBar() {
       )}
       {appUpdate && appUpdate.url && (
         <button className="status__update" onClick={() => void api.openUpdateWindow().catch(fail)}>
-          <Icon name="refresh" size={13} /> {L(`Обновить AniBlox до ${appUpdate.version}`, `Update AniBlox to ${appUpdate.version}`)}
+          <Icon name="refresh" size={13} /> {appUpdate.beta ? L(`Есть бета AniBlox ${verText(appUpdate.version, true)}`, `AniBlox ${verText(appUpdate.version, false)} is available`) : L(`Обновить AniBlox до ${appUpdate.version}`, `Update AniBlox to ${appUpdate.version}`)}
         </button>
       )}
     </footer>

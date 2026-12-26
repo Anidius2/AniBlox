@@ -17,16 +17,16 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 const LABEL: &str = "overlay";
 const W: f64 = 160.0;
 const H: f64 = 70.0;
-/// room around the panel inside its window (CSS pixels), for the outline of its text
-/// Room around the panel inside its window: the number's colour pop (×1.28) and the outline fit in it.
-const PAD: f64 = 14.0;
-
-/// The panel's own size as the page measured it (turned and scaled), in CSS pixels.
+/// The panel's own size, a rough default (the page lays it out itself now).
 static BOX: std::sync::Mutex<(f64, f64)> = std::sync::Mutex::new((W, H));
 /// While the panel is being moved in the game: the Roblox window's area it covers.
 static EDIT: std::sync::Mutex<Option<(i32, i32, i32, i32)>> = std::sync::Mutex::new(None);
 /// The place the panel was moved to, saved when moving ends: centre x, y (0…1), size, turn.
 static PENDING: std::sync::Mutex<Option<(f64, f64, f64, f64)>> = std::sync::Mutex::new(None);
+/// The pop-ups' place and size, moved while setting up (x, y, scale).
+static NOTE_PENDING: std::sync::Mutex<Option<(f64, f64, f64)>> = std::sync::Mutex::new(None);
+/// The whole set of detached rows, as the editor last had it (None = not changed this edit).
+static DETACHED_PENDING: std::sync::Mutex<Option<std::collections::BTreeMap<String, crate::settings::DetachedPos>>> = std::sync::Mutex::new(None);
 /// The Roblox window last seen in front (for moving the panel from the launcher).
 static LAST_AREA: std::sync::Mutex<Option<(i32, i32, i32, i32)>> = std::sync::Mutex::new(None);
 
@@ -69,6 +69,24 @@ struct OverlayData {
     rot: f64,
     /// the FPS helper isn't set up (the panel says where to turn it on)
     fps_missing: bool,
+    /// players on the server and its size
+    players: Option<u32>,
+    max_players: Option<u32>,
+    /// the server's city and country
+    region: String,
+    /// unix seconds the game started (the page counts the time itself)
+    since: u64,
+    /// processor and graphics card load, percent
+    cpu: Option<u32>,
+    gpu: Option<u32>,
+    /// the rows turned on, in order, and the panel's look
+    rows: Vec<String>,
+    style: String,
+    /// the panel's centre, 0…1 of the game window (below 0: it stands in `corner`)
+    x: f64,
+    y: f64,
+    /// rows pulled out of the panel to their own spot (id → centre, 0…1)
+    detached: std::collections::BTreeMap<String, crate::settings::DetachedPos>,
 }
 
 // ---------- the FPS helper (runs elevated, from the scheduled task) ----------
@@ -275,27 +293,13 @@ fn set_rect(w: &tauri::WebviewWindow, x: i32, y: i32, pw: i32, ph: i32) {
 }
 
 /// The panel's window: as big as the panel, where the player put it (or in a corner).
-fn place(w: &tauri::WebviewWindow, area: (i32, i32, i32, i32), s: &crate::settings::OverlaySettings) {
-    // the panel grows on a big screen like the launcher does
-    let k = w.scale_factor().unwrap_or(1.0) * crate::ui::grow(w.app_handle());
-    let (bw, bh) = *BOX.lock().unwrap_or_else(|e| e.into_inner());
-    let (pw, ph) = (((bw + PAD * 2.0) * k).ceil() as i32, ((bh + PAD * 2.0) * k).ceil() as i32);
+fn place(w: &tauri::WebviewWindow, area: (i32, i32, i32, i32), _s: &crate::settings::OverlaySettings) {
+    // the overlay window covers the whole game window; the page draws the panel and any detached
+    // rows at their own fractions inside it, and stays click-through so it never blocks the game
     let (x, y, aw, ah) = area;
-    // the empty room around the panel may stick out of the game window, the panel itself doesn't
-    let pad = (PAD * k) as i32;
-    let fit = |v: i32, lo: i32, len: i32, size: i32| v.min(lo + len - size + pad).max(lo - pad);
-    let (px, py) = if s.x >= 0.0 && s.y >= 0.0 {
-        let cx = x + (s.x * aw as f64) as i32;
-        let cy = y + (s.y * ah as f64) as i32;
-        (fit(cx - pw / 2, x, aw, pw), fit(cy - ph / 2, y, ah, ph))
-    } else {
-        // 12 px from the edges to the panel itself
-        let m = ((12.0 - PAD) * k) as i32;
-        let px = if s.corner.ends_with('l') { x + m } else { x + aw - pw - m };
-        let py = if s.corner.starts_with('b') { y + ah - ph - m } else { y + m };
-        (px, py)
-    };
-    set_rect(w, px, py, pw, ph);
+    let k = w.scale_factor().unwrap_or(1.0) * crate::ui::grow(w.app_handle());
+    let _ = w.set_zoom(k);
+    set_rect(w, x, y, aw, ah);
 }
 
 #[derive(Serialize, Clone)]
@@ -306,6 +310,79 @@ pub struct EditState {
     y: f64,
     scale: f64,
     rot: f64,
+    /// the pop-ups' place, size and look (a sample card is moved along with the panel)
+    note_on: bool,
+    note_x: f64,
+    note_y: f64,
+    note_scale: f64,
+    note_style: String,
+    /// rows pulled out of the panel, with their places (so the editor starts where it left off)
+    detached: std::collections::BTreeMap<String, crate::settings::DetachedPos>,
+}
+
+// ---------- AniBlox's pop-ups over the game ----------
+
+const NOTE_LABEL: &str = "ovnote";
+
+/// A pop-up's size by its look (CSS px, before the size setting and the screen's growth).
+fn note_size(style: &str) -> (f64, f64) {
+    match style {
+        "line" => (440.0, 56.0),
+        "text" => (440.0, 78.0),
+        _ => (360.0, 96.0),
+    }
+}
+
+/// Shows a pop-up over the game instead of in the screen corner, when the overlay is on, its
+/// pop-ups are on and a game is in front. False: the usual pop-up window shows it.
+/// Call off the main thread (it may build a window).
+pub fn show_note(app: &AppHandle) -> bool {
+    let s = app.state::<SettingsStore>().get().overlay;
+    if !s.on || !s.notes.on || app.state::<crate::activity::ActivityHub>().session().status != "playing" {
+        return false;
+    }
+    let Some((ax, ay, aw, ah)) = roblox_area() else { return false };
+    if let Some(w) = app.get_webview_window(NOTE_LABEL) {
+        let _ = app.emit_to(NOTE_LABEL, "notify:more", ());
+        let _ = w;
+        return true;
+    }
+    let g = crate::ui::grow(app);
+    let (bw, bh) = note_size(&s.notes.style);
+    let k = s.notes.scale.clamp(0.5, 2.0) * g;
+    let built = WebviewWindowBuilder::new(app, NOTE_LABEL, WebviewUrl::App("index.html#ovnote".into()))
+        .title("AniBlox")
+        .inner_size(bw * k, bh * k)
+        .decorations(false)
+        .transparent(true)
+        .background_color(tauri::window::Color(0, 0, 0, 0))
+        .shadow(false)
+        .resizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focused(false)
+        .visible(false)
+        .build();
+    match built {
+        Ok(w) => {
+            let _ = w.set_zoom(k);
+            clickthrough(&w, true);
+            // its centre at the chosen point of the game window, whole card inside it
+            let f = w.scale_factor().unwrap_or(1.0);
+            let (pw, ph) = ((bw * k * f) as i32, (bh * k * f) as i32);
+            let cx = ax + (s.notes.x.clamp(0.0, 1.0) * aw as f64) as i32;
+            let cy = ay + (s.notes.y.clamp(0.0, 1.0) * ah as f64) as i32;
+            let px = (cx - pw / 2).min(ax + aw - pw).max(ax);
+            let py = (cy - ph / 2).min(ay + ah - ph).max(ay);
+            set_rect(&w, px, py, pw, ph);
+            let _ = w.show();
+            true
+        }
+        Err(e) => {
+            crate::util::log(format!("overlay note window: {e}"));
+            false
+        }
+    }
 }
 
 /// The panel's window, made the first time it's needed (hidden, click-through).
@@ -393,11 +470,17 @@ fn start_edit(app: &AppHandle) {
     if let Ok(mut p) = PENDING.lock() {
         *p = None;
     }
+    if let Ok(mut p) = NOTE_PENDING.lock() {
+        *p = None;
+    }
+    if let Ok(mut p) = DETACHED_PENDING.lock() {
+        *p = None;
+    }
     set_rect(&w, x, y, aw, ah);
     clickthrough(&w, false);
     let _ = w.show();
     let _ = w.set_focus();
-    let st = EditState { on: true, x: cx.clamp(0.0, 1.0), y: cy.clamp(0.0, 1.0), scale: s.scale, rot: s.rot };
+    let st = EditState { on: true, x: cx.clamp(0.0, 1.0), y: cy.clamp(0.0, 1.0), scale: s.scale, rot: s.rot, note_on: s.notes.on, note_x: s.notes.x, note_y: s.notes.y, note_scale: s.notes.scale, note_style: s.notes.style.clone(), detached: s.detached.clone() };
     if let Ok(mut e) = EDIT_STATE.lock() {
         *e = Some(st.clone());
     }
@@ -419,20 +502,36 @@ fn finish_edit(app: &AppHandle) {
         *e = None;
     }
     let moved = PENDING.lock().map(|mut p| p.take()).unwrap_or(None);
+    let note = NOTE_PENDING.lock().map(|mut p| p.take()).unwrap_or(None);
+    let detached = DETACHED_PENDING.lock().map(|mut p| p.take()).unwrap_or(None);
     let store = app.state::<SettingsStore>();
     let mut s = store.get().overlay;
-    if let Some((x, y, scale, rot)) = moved {
-        s.x = x.clamp(0.0, 1.0);
-        s.y = y.clamp(0.0, 1.0);
-        s.scale = scale.clamp(0.5, 3.0);
-        s.rot = rot;
+    if moved.is_some() || note.is_some() || detached.is_some() {
+        if let Some((x, y, scale, rot)) = moved {
+            s.x = x.clamp(0.0, 1.0);
+            s.y = y.clamp(0.0, 1.0);
+            s.scale = scale.clamp(0.5, 3.0);
+            s.rot = rot;
+        }
+        if let Some((x, y, scale)) = note {
+            s.notes.x = x.clamp(0.0, 1.0);
+            s.notes.y = y.clamp(0.0, 1.0);
+            s.notes.scale = scale.clamp(0.5, 2.0);
+        }
+        if let Some(mut d) = detached {
+            for p in d.values_mut() {
+                p.x = p.x.clamp(0.0, 1.0);
+                p.y = p.y.clamp(0.0, 1.0);
+            }
+            s.detached = d;
+        }
         if let Ok(v) = serde_json::to_value(&s) {
             let _ = store.patch(serde_json::json!({ "overlay": v }));
         }
         // the launcher's settings page shows the new place (and doesn't write the old one back)
         let _ = app.emit("settings:reload", ());
     }
-    let _ = app.emit_to(LABEL, "overlay:edit", EditState { on: false, x: s.x, y: s.y, scale: s.scale, rot: s.rot });
+    let _ = app.emit_to(LABEL, "overlay:edit", EditState { on: false, x: s.x, y: s.y, scale: s.scale, rot: s.rot, note_on: s.notes.on, note_x: s.notes.x, note_y: s.notes.y, note_scale: s.notes.scale, note_style: s.notes.style.clone(), detached: s.detached.clone() });
     if let Some(w) = app.get_webview_window(LABEL) {
         clickthrough(&w, true);
         // straight back to the panel's own size, not a moment later
@@ -442,37 +541,44 @@ fn finish_edit(app: &AppHandle) {
             place(&w, area, &s);
         }
     }
-    // the game (or the launcher, when it was set up without one) gets the keyboard back
-    match crate::procs::roblox_pids().into_iter().next() {
-        Some(pid) => crate::procs::bring_to_front(pid),
-        None => crate::ui::focus(app, "main"),
+    // the game gets the keyboard back; when set up without a game, focus is left where it is
+    // (the person may have switched to another window while editing — don't pull the launcher up)
+    if let Some(pid) = crate::procs::roblox_pids().into_iter().next() {
+        crate::procs::bring_to_front(pid);
     }
 }
 
-/// The page measured the panel (after a turn or a new size): its window follows.
+/// Kept for the page, which still reports the panel's size; the window now covers the whole game
+/// window, so there is nothing to resize.
 #[tauri::command]
-pub fn overlay_box(app: AppHandle, w: f64, h: f64) {
-    if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
-        return;
-    }
-    let new = (w.min(2000.0), h.min(2000.0));
-    let changed = BOX.lock().map(|mut b| std::mem::replace(&mut *b, new) != new).unwrap_or(false);
-    // a new size (after moving it, or another row shown): the window follows at once, not a second later
-    if changed && EDIT.lock().map(|e| e.is_none()).unwrap_or(false) {
-        if let (Some(win), Some(area)) = (app.get_webview_window(LABEL), *LAST_AREA.lock().unwrap_or_else(|e| e.into_inner())) {
-            if win.is_visible().unwrap_or(false) {
-                place(&win, area, &app.state::<SettingsStore>().get().overlay);
-            }
-        }
-    }
+pub fn overlay_box(_app: AppHandle, _w: f64, _h: f64) {
 }
 
 /// The panel was dragged, resized or turned in the game (kept when moving ends).
 #[tauri::command]
-pub fn overlay_edit_move(x: f64, y: f64, scale: f64, rot: f64) {
+pub fn overlay_edit_move(x: f64, y: f64, scale: f64, rot: f64, what: Option<String>) {
+    if what.as_deref() == Some("note") {
+        if [x, y, scale].iter().all(|v| v.is_finite()) {
+            if let Ok(mut p) = NOTE_PENDING.lock() {
+                *p = Some((x, y, scale));
+            }
+        }
+        return;
+    }
     if [x, y, scale, rot].iter().all(|v| v.is_finite()) {
         if let Ok(mut p) = PENDING.lock() {
             *p = Some((x, y, scale, rot));
+        }
+    }
+}
+
+/// The whole set of detached rows, as the editor has it now (a row pulled out, moved, or docked
+/// back). Saved on "Done".
+#[tauri::command]
+pub fn overlay_edit_detached(map: std::collections::BTreeMap<String, crate::settings::DetachedPos>) {
+    if map.values().all(|p| p.x.is_finite() && p.y.is_finite()) {
+        if let Ok(mut p) = DETACHED_PENDING.lock() {
+            *p = Some(map);
         }
     }
 }
@@ -493,19 +599,35 @@ pub async fn overlay_edit_cancel(app: AppHandle) {
         if let Ok(mut p) = PENDING.lock() {
             *p = None;
         }
+        if let Ok(mut p) = NOTE_PENDING.lock() {
+            *p = None;
+        }
         let _ = tauri::async_runtime::spawn_blocking(move || finish_edit(&app)).await;
     }
 }
 
+/// One server in Roblox's public list.
+struct ServerState {
+    fps: f64,
+    ping: u32,
+    players: u32,
+    max: u32,
+}
+
 /// The server's FPS and average ping from Roblox's public list (up to 10 pages searched:
 /// a big game has thousands of servers, and a server further down isn't found).
-async fn server_state(place: u64, job: &str) -> Option<(f64, u32)> {
+async fn server_state(place: u64, job: &str) -> Option<ServerState> {
     let mut cursor = String::new();
     for _ in 0..10 {
         let url = format!("https://games.roblox.com/v1/games/{place}/servers/Public?limit=100{}", if cursor.is_empty() { String::new() } else { format!("&cursor={cursor}") });
         let v = crate::auth::get_json(&url).await.ok()?;
         if let Some(s) = v["data"].as_array()?.iter().find(|s| s["id"].as_str() == Some(job)) {
-            return Some((s["fps"].as_f64().unwrap_or(0.0), s["ping"].as_u64().unwrap_or(0) as u32));
+            return Some(ServerState {
+                fps: s["fps"].as_f64().unwrap_or(0.0),
+                ping: s["ping"].as_u64().unwrap_or(0) as u32,
+                players: s["playing"].as_u64().unwrap_or(0) as u32,
+                max: s["maxPlayers"].as_u64().unwrap_or(0) as u32,
+            });
         }
         cursor = v["nextPageCursor"].as_str()?.to_string();
     }
@@ -521,7 +643,7 @@ pub fn start(app: &AppHandle) {
         let (mut ping_ip, mut ping_misses, mut last_ping_try) = (String::new(), 0u32, Instant::now());
         let mut last_server = Instant::now() - Duration::from_secs(600);
         let mut ping_job: Option<tokio::task::JoinHandle<(String, Option<(u32, bool)>)>> = None;
-        let mut server_job: Option<tokio::task::JoinHandle<(String, Option<(f64, u32)>)>> = None;
+        let mut server_job: Option<tokio::task::JoinHandle<(String, Option<ServerState>)>> = None;
         // the server wasn't in the public list this many times: not searched again on this server
         let mut server_misses = 0u32;
         let mut last_run = Instant::now() - Duration::from_secs(600);
@@ -549,6 +671,7 @@ pub fn start(app: &AppHandle) {
                 }
             }
             let Some(area) = area else {
+                stats::want(false, false);
                 if let Some(w) = app.get_webview_window(LABEL) {
                     if !s.on {
                         let _ = w.close();
@@ -570,6 +693,19 @@ pub fn start(app: &AppHandle) {
             data.corner = s.corner.clone();
             data.scale = s.scale;
             data.rot = s.rot;
+            data.rows = s.rows();
+            data.style = s.style.clone();
+            data.x = s.x;
+            data.y = s.y;
+            // only rows that are turned on; a stale id is dropped
+            let on = s.rows();
+            data.detached = s.detached.iter().filter(|(id, _)| on.contains(*id)).map(|(k, v)| (k.clone(), *v)).collect();
+            data.region = session.location.clone();
+            data.since = session.since;
+            stats::want(s.cpu, s.gpu);
+            let (cpu, gpu) = stats::get();
+            data.cpu = if s.cpu { cpu } else { None };
+            data.gpu = if s.gpu { gpu } else { None };
 
             // the ping and the server's state are measured off the loop: a slow answer (up to
             // 1.5 s for a ping, several pages of Roblox's list) doesn't freeze the panel
@@ -617,17 +753,19 @@ pub fn start(app: &AppHandle) {
             if let Some(j) = server_job.take_if(|j| j.is_finished()) {
                 if let Ok((for_job, got)) = j.await {
                     if for_job == job {
-                        if let Some((f, p)) = got {
+                        if let Some(st) = got {
                             server_misses = 0;
-                            data.server_fps = Some(f);
-                            data.server_ping = Some(p);
+                            data.server_fps = Some(st.fps);
+                            data.server_ping = Some(st.ping);
+                            data.players = Some(st.players);
+                            data.max_players = (st.max > 0).then_some(st.max);
                         } else {
                             server_misses += 1;
                         }
                     }
                 }
             }
-            if s.server && session.place_id > 0 && !job.is_empty() && server_job.is_none() && server_misses < 3 && last_server.elapsed() > Duration::from_secs(60) {
+            if (s.server || s.players) && session.place_id > 0 && !job.is_empty() && server_job.is_none() && server_misses < 3 && last_server.elapsed() > Duration::from_secs(60) {
                 last_server = Instant::now();
                 let (place, j) = (session.place_id, job.clone());
                 server_job = Some(tokio::spawn(async move {
@@ -665,4 +803,157 @@ pub fn start(app: &AppHandle) {
             let _ = app.emit_to(LABEL, "overlay:data", data.clone());
         }
     });
+}
+
+/// The processor's and the graphics card's load for the panel. A small thread samples them once a
+/// second, only while the panel shows them; Windows gives both without administrator rights
+/// (processor: GetSystemTimes; graphics card: the "GPU Engine" counters Task Manager uses).
+mod stats {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Mutex;
+
+    static WANT_CPU: AtomicBool = AtomicBool::new(false);
+    static WANT_GPU: AtomicBool = AtomicBool::new(false);
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+    static LAST: Mutex<(Option<u32>, Option<u32>)> = Mutex::new((None, None));
+
+    /// What the panel shows now; starts the sampling when something is wanted.
+    pub fn want(cpu: bool, gpu: bool) {
+        WANT_CPU.store(cpu, Ordering::Relaxed);
+        WANT_GPU.store(gpu, Ordering::Relaxed);
+        if (cpu || gpu) && !RUNNING.swap(true, Ordering::SeqCst) {
+            std::thread::spawn(run);
+        }
+    }
+
+    pub fn get() -> (Option<u32>, Option<u32>) {
+        *LAST.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn set(cpu: Option<u32>, gpu: Option<u32>) {
+        if let Ok(mut l) = LAST.lock() {
+            *l = (cpu, gpu);
+        }
+    }
+
+    #[cfg(windows)]
+    fn run() {
+        let mut cpu = Cpu::default();
+        let mut gpu: Option<Gpu> = None;
+        // stops on its own when nothing is wanted for a while (left the game)
+        let mut idle = 0;
+        while idle < 10 {
+            let (wc, wg) = (WANT_CPU.load(Ordering::Relaxed), WANT_GPU.load(Ordering::Relaxed));
+            idle = if wc || wg { 0 } else { idle + 1 };
+            let c = if wc { cpu.sample() } else { None };
+            if wg && gpu.is_none() {
+                gpu = Gpu::open();
+            }
+            if !wg {
+                gpu = None;
+            }
+            let g = gpu.as_mut().and_then(|g| g.sample());
+            set(c, g);
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        set(None, None);
+        RUNNING.store(false, Ordering::SeqCst);
+        // asked again in the moment it was stopping
+        if WANT_CPU.load(Ordering::Relaxed) || WANT_GPU.load(Ordering::Relaxed) {
+            want(WANT_CPU.load(Ordering::Relaxed), WANT_GPU.load(Ordering::Relaxed));
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn run() {
+        RUNNING.store(false, Ordering::SeqCst);
+    }
+
+    /// Busy share of all processor time since the last sample.
+    #[cfg(windows)]
+    #[derive(Default)]
+    struct Cpu {
+        prev: Option<(u64, u64, u64)>,
+    }
+
+    #[cfg(windows)]
+    impl Cpu {
+        fn sample(&mut self) -> Option<u32> {
+            use windows::Win32::Foundation::FILETIME;
+            use windows::Win32::System::Threading::GetSystemTimes;
+            let (mut i, mut k, mut u) = (FILETIME::default(), FILETIME::default(), FILETIME::default());
+            unsafe { GetSystemTimes(Some(&mut i), Some(&mut k), Some(&mut u)) }.ok()?;
+            let t = |f: FILETIME| ((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64;
+            let now = (t(i), t(k), t(u));
+            let prev = self.prev.replace(now)?;
+            let idle = now.0.saturating_sub(prev.0);
+            // kernel time includes the idle time
+            let all = now.1.saturating_sub(prev.1) + now.2.saturating_sub(prev.2);
+            (all > 0).then(|| ((all.saturating_sub(idle)) * 100 / all).min(100) as u32)
+        }
+    }
+
+    /// The 3D engine's load over all programs, like Task Manager's "GPU" column.
+    #[cfg(windows)]
+    struct Gpu {
+        query: windows::Win32::System::Performance::PDH_HQUERY,
+        counter: windows::Win32::System::Performance::PDH_HCOUNTER,
+        warm: bool,
+    }
+
+    #[cfg(windows)]
+    impl Gpu {
+        fn open() -> Option<Self> {
+            use windows::Win32::System::Performance::*;
+            let mut query = PDH_HQUERY::default();
+            let mut counter = PDH_HCOUNTER::default();
+            unsafe {
+                if PdhOpenQueryW(windows::core::PCWSTR::null(), 0, &mut query) != 0 {
+                    return None;
+                }
+                if PdhAddEnglishCounterW(query, windows::core::w!("\\GPU Engine(*engtype_3D)\\Utilization Percentage"), 0, &mut counter) != 0 {
+                    let _ = PdhCloseQuery(query);
+                    return None;
+                }
+            }
+            Some(Self { query, counter, warm: false })
+        }
+
+        fn sample(&mut self) -> Option<u32> {
+            use windows::Win32::System::Performance::*;
+            unsafe {
+                if PdhCollectQueryData(self.query) != 0 {
+                    return None;
+                }
+                // a rate needs two samples
+                if !self.warm {
+                    self.warm = true;
+                    return None;
+                }
+                let (mut size, mut count) = (0u32, 0u32);
+                let r = PdhGetFormattedCounterArrayW(self.counter, PDH_FMT_DOUBLE, &mut size, &mut count, None);
+                if r != PDH_MORE_DATA || size == 0 {
+                    return None;
+                }
+                // the buffer holds the items and then their names
+                let mut buf = vec![0u64; (size as usize).div_ceil(8)];
+                let items = buf.as_mut_ptr() as *mut PDH_FMT_COUNTERVALUE_ITEM_W;
+                if PdhGetFormattedCounterArrayW(self.counter, PDH_FMT_DOUBLE, &mut size, &mut count, Some(items)) != 0 {
+                    return None;
+                }
+                let list = std::slice::from_raw_parts(items, count as usize);
+                let sum: f64 = list.iter().filter(|i| i.FmtValue.CStatus == 0).map(|i| i.FmtValue.Anonymous.doubleValue).sum();
+                Some(sum.round().clamp(0.0, 100.0) as u32)
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    impl Drop for Gpu {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = windows::Win32::System::Performance::PdhCloseQuery(self.query);
+            }
+        }
+    }
 }
