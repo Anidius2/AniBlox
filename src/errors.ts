@@ -174,6 +174,29 @@ const PAIRS: Array<[string, string]> = [
   ["Не удалось определить город сервера", "Couldn't find the server's city"],
   ["Все свободные серверы — с друзьями. Разрешить попадание к другу можно через правый клик по нему", "Every free server has friends on it. Right-click a friend to allow ending up with them"],
   ["Не удалось определить игру", "Couldn't tell which game"],
+  ["Свободных серверов не нашлось", "No free servers found"],
+
+  // ---- account on the AniBlox site ----
+  ["Аккаунт не подтверждён на сайте", "The account isn't confirmed on the AniBlox site"],
+  ["Аккаунт не подтверждён", "The account isn't confirmed"],
+  ["Сайт AniBlox недоступен", "The AniBlox site can't be reached"],
+  ["Сайт AniBlox ответил {s}", "The AniBlox site answered {s}"],
+  ["Сайт AniBlox не выдал код", "The AniBlox site didn't give a code"],
+  ["Сайт AniBlox не выдал ключ", "The AniBlox site didn't give a key"],
+  ["Сайт AniBlox не сохранил картинку", "The AniBlox site didn't keep the picture"],
+  ["Хранилище сайта не подключено", "The site's storage isn't connected"],
+  ["Нет аккаунта", "No account"],
+  ["Код устарел, начните заново", "The code has expired, start again"],
+  ["Код ещё не виден в профиле Roblox", "The code isn't visible on Roblox yet"],
+  ["Roblox не ответил сайту ({s})", "Roblox didn't answer the site ({s})"],
+  ["нет связи", "no connection"],
+  ["Нужна картинка Roblox", "A Roblox picture is needed"],
+  ["Roblox не отдал картинку", "Roblox didn't give the picture"],
+  ["Картинка слишком большая", "The picture is too big"],
+
+  // ---- overlay ----
+  ["Права администратора не выданы", "Administrator rights weren't granted"],
+  ["Задание для счётчика FPS не создано", "The FPS counter task wasn't created"],
 
   // ---- avatar ----
   ["Roblox ещё рисует аватар — повторите через пару секунд", "Roblox is still drawing the avatar: try again in a couple of seconds"],

@@ -39,6 +39,21 @@ export function SiteProfile() {
     }
   };
 
+  // deletes the account's data on the site (keys, profile page, kept look pictures), then the key here
+  const unlink = async () => {
+    setBusy(true);
+    try {
+      window.clearTimeout(pushT.current);
+      setSt(await api.siteForget());
+      if (p?.public) await update({ profile: { ...p, public: false } }, { silent: true });
+      toast(L("Аккаунт отвязан, данные на сайте удалены", "Account unlinked, its data on the site deleted"), "ok");
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   // the page follows the settings; quick clicks in a row make one update
   const change = (patch: Partial<ProfileSettings>) => {
     if (!p) return;
@@ -69,14 +84,14 @@ export function SiteProfile() {
             <span className="muted small">{!st?.signedIn
               ? L("Нужен вход в аккаунт Roblox в AniBlox.", "Requires signing in to Roblox in AniBlox.")
               : st.verified
-                ? L(`${account?.displayName ?? ""} подтверждён. Картинки образов по ссылкам хранятся 90 дней, до 30 образов.`, `${account?.displayName ?? ""} is confirmed. Look pictures in links are kept for 90 days, up to 30 looks.`)
+                ? L(`${account?.displayName ?? ""} подтверждён. Картинки образов по ссылкам хранятся 90 дней, до 30 образов. «Отвязать» удаляет с сайта всё, что связано с аккаунтом.`, `${account?.displayName ?? ""} is confirmed. Look pictures in links are kept for 90 days, up to 30 looks. Unlink deletes everything tied to the account from the site.`)
                 : L("Подтверждение: на несколько секунд торс аватара Roblox окрашивается в цвет-код, сайт его проверяет, затем цвета возвращаются. Вход в Roblox не передаётся.", "Confirmation: the Roblox avatar's torso takes a code colour for a few seconds, the site checks it, then the colours come back. The Roblox sign-in is never sent.")}</span>
           </div>
           {st?.signedIn && !st.verified && (
             <button className="btn" disabled={busy} onClick={() => void verify()}>{busy ? <span className="dots" /> : L("Подтвердить", "Confirm")}</button>
           )}
           {st?.verified && (
-            <button className="btn btn--ghost" onClick={() => void api.siteForget().then(setSt).catch(fail)}>{L("Отвязать", "Unlink")}</button>
+            <button className="btn btn--ghost" disabled={busy} onClick={() => void unlink()}>{busy ? <span className="dots" /> : L("Отвязать", "Unlink")}</button>
           )}
         </div>
       </section>

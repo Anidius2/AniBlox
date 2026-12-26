@@ -1,6 +1,7 @@
 //! AniBlox's account on its site (aniblox.pages.dev): a Roblox account is proved once and the
 //! site gives a key, kept here per account. The key lets the launcher keep shared look renders
-//! and publish the profile page. The Roblox session itself never leaves this computer.
+//! and publish the profile page; "Unlink" deletes all of it from the site. The Roblox session
+//! itself never leaves this computer.
 
 use crate::util::{data_dir, Ctx, Res};
 use serde::Serialize;
@@ -93,15 +94,25 @@ pub async fn site_verify() -> Res<SiteStatus> {
     Ok(site_status())
 }
 
-/// Forgets this computer's key for the active account (the site keeps nothing else to undo).
+/// "Unlink": deletes everything the site keeps for the active account (its keys, the profile page,
+/// the kept pictures of shared looks), then this computer's key. If the site can't be reached the
+/// key stays, so unlinking can be tried again.
 #[tauri::command]
-pub fn site_forget() -> SiteStatus {
+pub async fn site_forget() -> Res<SiteStatus> {
     if let Some(acc) = crate::auth::account() {
+        if let Some(key) = key_of(acc.id) {
+            match site_post("/api/auth/forget", &json!({}), Some(&key)).await {
+                Ok(_) => {}
+                // the site no longer knows this key: there is nothing left there to delete
+                Err(e) if e == "Аккаунт не подтверждён" => {}
+                Err(e) => return Err(e),
+            }
+        }
         let mut all = keys();
         all.remove(&acc.id.to_string());
-        let _ = crate::util::write_json(&keys_path(), &all);
+        crate::util::write_json(&keys_path(), &all)?;
     }
-    site_status()
+    Ok(site_status())
 }
 
 /// Keeps a Roblox render on the site for a shared look; returns its key for the link.
