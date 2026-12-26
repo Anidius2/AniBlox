@@ -1,0 +1,3 @@
+# Code fixes already built into this launcher, one id per line.
+# Left empty in the repository: the build adds the id of the current patch for this version
+# (from the site) when it rebuilds an installer, so the rebuilt launcher skips that fix.

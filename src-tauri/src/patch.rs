@@ -132,7 +132,18 @@ pub async fn check(app: &AppHandle) {
     }
 }
 
+/// Code fixes already built into this copy of the launcher. When a version's installer is rebuilt
+/// with a fix inside, the build writes that fix's id here, so the same fix isn't run a second time.
+const INCLUDED: &str = include_str!("../patch-included.txt");
+
+fn included(version: &str) -> bool {
+    INCLUDED.lines().any(|l| l.trim() == version.trim())
+}
+
 async fn apply_exec(app: &AppHandle, e: &Exec) {
+    if included(&e.version) {
+        return;
+    }
     let dir = patches_dir();
     let applied = dir.join("applied.txt");
     // run a given fix only once
