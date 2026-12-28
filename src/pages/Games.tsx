@@ -4,7 +4,7 @@ import { grab, useDragState, useDropTarget } from "../drag";
 import { toggleSelect, useSelection } from "../selection";
 import { addedGames, addGame, folders, merge, pinnedAt, pinToHome, removeAdded, removeFromFolder, unpin } from "../library";
 import { FolderCard } from "./Folders";
-import { api, gameUrl, hopServer, playRandom, serverLink, type FavGame, type BlockedUser, type FriendInGame, type GameInfo, type HistoryEntry, type SearchHit, type Server, type ServerAge, type ServerPlace, type Settings } from "../api";
+import { api, gameUrl, hopServer, playRandom, serverLink, type FavGame, type BlockedUser, type DiscoverGame, type Discovery, type FriendInGame, type GameInfo, type HistoryEntry, type SearchHit, type Server, type ServerAge, type ServerPlace, type Settings } from "../api";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { watchInDiscord, unwatchInDiscord, useWatched, isWatchedGame } from "./DiscordHooks";
 import { Icon } from "../components/Icon";
@@ -343,6 +343,8 @@ export function Games() {
   }, []);
   const [hits, setHits] = useState<SearchHit[] | null>(null);
   const [searching, setSearching] = useState(false);
+  const [tab, setTab] = useState<"mine" | "discover">(() => (sessionStorage.getItem("aniblox.gamesTab") === "discover" ? "discover" : "mine"));
+  useEffect(() => sessionStorage.setItem("aniblox.gamesTab", tab), [tab]);
   const friends = useFriends();
   // the friends block came in after the page opened: it unfolds instead of jumping the rest down
   const friendsLate = useRef(friends.length === 0);
@@ -377,7 +379,13 @@ export function Games() {
   return (
     <div className={`page ${drag && drag.item.kind === "game" && drag.item.from?.startsWith("folder:") && !drag.end ? "page--takes" : ""} ${outOver ? "page--takes-over" : ""}`} data-drop="games-page">
       <div className="headline headline--row">
+        <div className="headline__left">
         <h1>{L("Игры", "Games")}</h1>
+        <div className="seg">
+          <button className={`seg__btn ${tab === "mine" ? "seg__btn--on" : ""}`} onClick={() => setTab("mine")}>{L("Мои", "Mine")}</button>
+          <button className={`seg__btn ${tab === "discover" ? "seg__btn--on" : ""}`} onClick={() => setTab("discover")}><Icon name="star" size={13} /> {L("Обзор", "Discover")}</button>
+        </div>
+        </div>
         <form className="search" onSubmit={(e) => { e.preventDefault(); open(); }}>
           <Icon name="search" size={16} />
           <input value={find} onChange={(e) => setFind(e.target.value)} placeholder={L("Найти игру", "Find a game")} spellCheck={false} />
@@ -397,14 +405,16 @@ export function Games() {
         </section>
       )}
 
-      {hits === null && fs.length > 0 && (
+      {hits === null && tab === "discover" && <Discover />}
+
+      {hits === null && tab === "mine" && fs.length > 0 && (
         <section>
           <h2 className="section-title">{L("Папки", "Folders")}</h2>
           <div className="ggrid">{fs.map((f, i) => <FolderCard key={f.id} f={f} i={i} />)}</div>
         </section>
       )}
 
-      {hits === null && account && friends.length > 0 && (
+      {hits === null && tab === "mine" && account && friends.length > 0 && (
         <section className={friendsLate.current ? "unfold" : undefined} onAnimationEnd={(e) => { if (e.target === e.currentTarget) e.currentTarget.classList.remove("unfold"); }}>
           <div>
             <h2 className="section-title">{L("Друзья в игре", "Friends playing")}</h2>
@@ -413,7 +423,7 @@ export function Games() {
         </section>
       )}
 
-      {hits === null && <section>
+      {hits === null && tab === "mine" && <section>
         <h2 className="section-title">{L("Недавние", "Recent")}</h2>
         {games.length === 0 ? (
           <p className="empty">{L("Здесь появляются игры, запущенные через AniBlox.", "Games launched through AniBlox appear here.")}</p>
@@ -511,6 +521,115 @@ function CardButtons({ placeId }: { placeId: number }) {
         <Icon name="play" size={18} />
       </button>
     </div>
+  );
+}
+
+/** A suggested game: like a search hit, plus why it's here and "not interested". */
+function PickCard({ g, i, onHide }: { g: DiscoverGame; i: number; onHide?: () => void }) {
+  const { showGame, openMenu, lang, L } = useStore();
+  const menu = useGameMenu();
+  const why = lang === "ru" ? g.whyRu : g.whyEn;
+  return (
+    <div className="gcard pick pop hover-sfx" style={{ ["--i" as string]: Math.min(i, 14) }} onClick={() => showGame(g.placeId)} role="button" tabIndex={0}
+      onPointerDown={(e) => grab(e, { kind: "game", game: { placeId: g.placeId, name: g.name, icon: g.icon } })}
+      onDragStart={(e) => e.preventDefault()}
+      onContextMenu={(e) => openMenu(e, menu({ placeId: g.placeId, name: g.name, icon: g.icon, universeId: g.universeId }))}>
+      <div className="gcard__art">{g.icon ? <img src={g.icon} alt="" draggable={false} loading="lazy" /> : <Icon name="games" size={28} />}</div>
+      {onHide && <button className="pick__x" title={L("Не интересно", "Not interested")} aria-label={L("Не интересно", "Not interested")} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onHide(); }}>×</button>}
+      <span className="gcard__name ellipsis">{g.name}</span>
+      <span className="gcard__meta"><span className="live-dot" /> {short(g.players)} · 👍 {g.rating}%</span>
+      {why && <span className="pick__why ellipsis" title={why}>{why}</span>}
+      <CardButtons placeId={g.placeId} />
+    </div>
+  );
+}
+
+const GENRE_RU: Record<string, string> = {
+  "Action": "Экшен", "Adventure": "Приключения", "Shooter": "Шутеры", "Simulation": "Симуляторы", "Survival": "Выживание", "Strategy": "Стратегии",
+  "Puzzle": "Головоломки", "Sports & Racing": "Спорт и гонки", "Obby & Platformer": "Обби", "Party & Casual": "Казуальные", "Roleplay & Avatar Sim": "Ролевые",
+  "Entertainment": "Развлечения", "Shopping": "Шопинг", "Social": "Общение", "Education": "Обучение", "Utility & Other": "Другое",
+};
+
+let discoverCache: Discovery | null = null;
+
+/** Games → Discover: suggestions from your history, hidden gems, and every chart with filters. */
+function Discover() {
+  const { L, lang, fail, toast } = useStore();
+  const [d, setD] = useState<Discovery | null>(discoverCache);
+  const [err, setErr] = useState<string | null>(null);
+  const [genre, setGenre] = useState<string>("");
+  const [sort, setSort] = useState<"players" | "rating">("players");
+  const [minOnline, setMinOnline] = useState(0);
+  const [more, setMore] = useState(24);
+  const load = useCallback((force = false) => {
+    if (discoverCache && !force) return;
+    setErr(null);
+    api.discover().then((v) => { discoverCache = v; setD(v); }).catch((e) => setErr(String(e)));
+  }, []);
+  useEffect(() => load(), [load]);
+  const g = (s: string) => (lang === "ru" ? GENRE_RU[s] ?? s : s);
+  const hide = (id: number) => {
+    void api.discoverHide(id).catch(fail);
+    setD((cur) => {
+      if (!cur) return cur;
+      const next = { ...cur, forYou: cur.forYou.filter((x) => x.universeId !== id), gems: cur.gems.filter((x) => x.universeId !== id), all: cur.all.filter((x) => x.universeId !== id) };
+      discoverCache = next;
+      return next;
+    });
+    toast(L("Больше не будет предлагаться", "Won't be suggested again"), "ok");
+  };
+  if (err) return <section><p className="empty">{err} <button className="linkbtn" onClick={() => load(true)}>{L("Повторить", "Retry")}</button></p></section>;
+  if (!d) return <section><div className="loading"><span /><span /><span /></div></section>;
+
+  const genres = [...new Set(d.all.map((x) => x.genre).filter(Boolean))].sort((a, b) => d.all.filter((x) => x.genre === b).length - d.all.filter((x) => x.genre === a).length);
+  const list = d.all
+    .filter((x) => (!genre || x.genre === genre) && x.players >= minOnline)
+    .sort((a, b) => (sort === "players" ? b.players - a.players : b.rating - a.rating || b.players - a.players));
+  const asPick = (x: DiscoverGame | Omit<DiscoverGame, "whyRu" | "whyEn">): DiscoverGame => ({ whyRu: "", whyEn: "", ...x });
+
+  return (
+    <>
+      <section>
+        <div className="tile__head">
+          <h2 className="section-title">{d.fromHistory ? L("Для вас", "For you") : L("Популярное сейчас", "Popular right now")}</h2>
+          <button className="linkbtn" onClick={() => { discoverCache = null; setD(null); load(true); }}>{L("Обновить", "Refresh")}</button>
+        </div>
+        {d.fromHistory && d.taste.length > 0 && <p className="muted small disc__taste">{L("По вашим играм: ", "From your games: ")}{d.taste.map(g).join(" · ")}</p>}
+        {!d.fromHistory && <p className="muted small disc__taste">{L("Поиграйте через AniBlox — подборка подстроится под ваши любимые жанры.", "Play through AniBlox — suggestions will follow your favourite genres.")}</p>}
+        <div className="ggrid">{d.forYou.map((x, i) => <PickCard key={x.universeId} g={x} i={i} onHide={() => hide(x.universeId)} />)}</div>
+      </section>
+
+      {d.gems.length > 0 && <section>
+        <h2 className="section-title">{L("Скрытые жемчужины", "Hidden gems")}</h2>
+        <p className="muted small disc__taste">{L("Высокий рейтинг, но пока мало игроков", "Highly rated, but not many players yet")}</p>
+        <div className="ggrid">{d.gems.map((x, i) => <PickCard key={x.universeId} g={x} i={i} onHide={() => hide(x.universeId)} />)}</div>
+      </section>}
+
+      <section>
+        <h2 className="section-title">{L("Все игры из подборок Roblox", "All games from Roblox's charts")} <span className="muted">· {list.length}</span></h2>
+        <div className="disc__filters">
+          <div className="vmod__cats">
+            <button className={`vchip ${!genre ? "vchip--on" : ""}`} onClick={() => setGenre("")}>{L("Все жанры", "All genres")}</button>
+            {genres.map((x) => <button key={x} className={`vchip ${genre === x ? "vchip--on" : ""}`} onClick={() => { setGenre(x); setMore(24); }}>{g(x)}</button>)}
+          </div>
+          <div className="row disc__sort">
+            <div className="seg">
+              <button className={`seg__btn ${sort === "players" ? "seg__btn--on" : ""}`} onClick={() => setSort("players")}>{L("По онлайну", "By players")}</button>
+              <button className={`seg__btn ${sort === "rating" ? "seg__btn--on" : ""}`} onClick={() => setSort("rating")}>{L("По рейтингу", "By rating")}</button>
+            </div>
+            <div className="seg">
+              {[0, 1000, 10000, 100000].map((n) => (
+                <button key={n} className={`seg__btn ${minOnline === n ? "seg__btn--on" : ""}`} onClick={() => setMinOnline(n)}>{n === 0 ? L("Любой онлайн", "Any online") : `${short(n)}+`}</button>
+              ))}
+            </div>
+          </div>
+        </div>
+        {list.length === 0 ? <p className="empty">{L("Под эти фильтры ничего нет", "Nothing matches these filters")}</p> : (
+          <div className="ggrid">{list.slice(0, more).map((x, i) => <PickCard key={x.universeId} g={asPick(x)} i={i % 24} onHide={() => hide(x.universeId)} />)}</div>
+        )}
+        {list.length > more && <button className="btn btn--ghost hist__more" onClick={() => setMore((n) => n + 48)}>{L(`Показать ещё (${list.length - more})`, `Show more (${list.length - more})`)}</button>}
+      </section>
+    </>
   );
 }
 

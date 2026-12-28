@@ -75,7 +75,24 @@ fn put_away(id: &str, mods: &ModSettings) -> Res<()> {
             std::fs::copy(&f, dir.join(name)).ctx("Не удалось сохранить набор модов")?;
         }
     }
+    // the constructor's pictures (Assets\visual) go with the set
+    let _ = std::fs::remove_dir_all(dir.join("visual"));
+    copy_tree(&crate::visual::dir(), &dir.join("visual"))?;
     write_json(&dir.join("mods.json"), mods)
+}
+
+fn copy_tree(from: &Path, to: &Path) -> Res<()> {
+    let Ok(rd) = std::fs::read_dir(from) else { return Ok(()) };
+    std::fs::create_dir_all(to).ctx("Папка наборов модов")?;
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            copy_tree(&p, &to.join(e.file_name()))?;
+        } else {
+            std::fs::copy(&p, to.join(e.file_name())).ctx("Не удалось сохранить набор модов")?;
+        }
+    }
+    Ok(())
 }
 
 /// The set's picks and files → the Mods page. A set that was never saved starts as Roblox's own.
@@ -91,6 +108,8 @@ fn lay_out(store: &SettingsStore, id: &str) -> Res<ModSettings> {
             std::fs::copy(&f, assets.join(name)).ctx("Не удалось сменить набор модов")?;
         }
     }
+    let _ = std::fs::remove_dir_all(crate::visual::dir());
+    copy_tree(&dir.join("visual"), &crate::visual::dir())?;
     let mods: ModSettings = read_json(&dir.join("mods.json")).unwrap_or_default();
     Ok(store.patch(serde_json::json!({ "mods": mods }))?.mods)
 }

@@ -63,6 +63,11 @@ fn fps_file() -> std::path::PathBuf {
     data_dir().join("fps.json")
 }
 
+/// The game's FPS right now from the FPS helper (None: not set up, or no fresh reading).
+pub fn fps_now() -> Option<u32> {
+    crate::util::read_json::<FpsNow>(&fps_file()).filter(|f| now_ms().saturating_sub(f.at) < 2500).map(|f| f.fps)
+}
+
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
@@ -101,6 +106,8 @@ struct OverlayData {
     /// processor and graphics card load, percent
     cpu: Option<u32>,
     gpu: Option<u32>,
+    /// the graphics card's temperature, °C
+    temp: Option<u32>,
     /// the rows turned on, in order, and the panel's look
     rows: Vec<String>,
     style: String,
@@ -732,6 +739,7 @@ fn apply_layout(s: &mut crate::settings::OverlaySettings, l: EditLayout) {
             "time" => s.time = false,
             "cpu" => s.cpu = false,
             "gpu" => s.gpu = false,
+            "temp" => s.temp = false,
             _ => {}
         }
     }
@@ -875,7 +883,7 @@ pub fn start(app: &AppHandle) {
                 }
             }
             let Some(area) = area else {
-                stats::want(false, false);
+                stats::want(false, false, false);
                 if let Some(w) = app.get_webview_window(LABEL) {
                     // the panels fold away before the window goes (the game closed, the overlay turned off)
                     if w.is_visible().unwrap_or(false) {
@@ -918,10 +926,11 @@ pub fn start(app: &AppHandle) {
                 .collect();
             data.region = session.location.clone();
             data.since = session.since;
-            stats::want(s.cpu, s.gpu);
-            let (cpu, gpu) = stats::get();
+            stats::want(s.cpu, s.gpu, s.temp);
+            let (cpu, gpu, temp) = stats::get();
             data.cpu = if s.cpu { cpu } else { None };
             data.gpu = if s.gpu { gpu } else { None };
+            data.temp = if s.temp { temp } else { None };
 
             // the ping and the server's state are measured off the loop: a slow answer (up to
             // 1.5 s for a ping, several pages of Roblox's list) doesn't freeze the panel
@@ -1016,9 +1025,19 @@ pub fn start(app: &AppHandle) {
             if !w.is_visible().unwrap_or(false) {
                 let _ = w.show();
             }
+            if let (Ok(mut l), Ok(v)) = (LATEST.lock(), serde_json::to_value(&data)) {
+                *l = Some((Instant::now(), v));
+            }
             let _ = app.emit_to(LABEL, "overlay:data", data.clone());
         }
     });
+}
+
+/// The panel's last numbers (for the second screen), if they're fresh.
+static LATEST: std::sync::Mutex<Option<(Instant, serde_json::Value)>> = std::sync::Mutex::new(None);
+
+pub fn latest() -> Option<serde_json::Value> {
+    LATEST.lock().ok()?.as_ref().filter(|(at, _)| at.elapsed() < Duration::from_secs(3)).map(|(_, v)| v.clone())
 }
 
 /// The processor's and the graphics card's load for the panel. A small thread samples them once a
@@ -1030,25 +1049,27 @@ mod stats {
 
     static WANT_CPU: AtomicBool = AtomicBool::new(false);
     static WANT_GPU: AtomicBool = AtomicBool::new(false);
+    static WANT_TEMP: AtomicBool = AtomicBool::new(false);
     static RUNNING: AtomicBool = AtomicBool::new(false);
-    static LAST: Mutex<(Option<u32>, Option<u32>)> = Mutex::new((None, None));
+    static LAST: Mutex<(Option<u32>, Option<u32>, Option<u32>)> = Mutex::new((None, None, None));
 
     /// What the panel shows now; starts the sampling when something is wanted.
-    pub fn want(cpu: bool, gpu: bool) {
+    pub fn want(cpu: bool, gpu: bool, temp: bool) {
         WANT_CPU.store(cpu, Ordering::Relaxed);
         WANT_GPU.store(gpu, Ordering::Relaxed);
-        if (cpu || gpu) && !RUNNING.swap(true, Ordering::SeqCst) {
+        WANT_TEMP.store(temp, Ordering::Relaxed);
+        if (cpu || gpu || temp) && !RUNNING.swap(true, Ordering::SeqCst) {
             std::thread::spawn(run);
         }
     }
 
-    pub fn get() -> (Option<u32>, Option<u32>) {
+    pub fn get() -> (Option<u32>, Option<u32>, Option<u32>) {
         *LAST.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn set(cpu: Option<u32>, gpu: Option<u32>) {
+    fn set(cpu: Option<u32>, gpu: Option<u32>, temp: Option<u32>) {
         if let Ok(mut l) = LAST.lock() {
-            *l = (cpu, gpu);
+            *l = (cpu, gpu, temp);
         }
     }
 
@@ -1060,7 +1081,8 @@ mod stats {
         let mut idle = 0;
         while idle < 10 {
             let (wc, wg) = (WANT_CPU.load(Ordering::Relaxed), WANT_GPU.load(Ordering::Relaxed));
-            idle = if wc || wg { 0 } else { idle + 1 };
+            let wt = WANT_TEMP.load(Ordering::Relaxed);
+            idle = if wc || wg || wt { 0 } else { idle + 1 };
             let c = if wc { cpu.sample() } else { None };
             if wg && gpu.is_none() {
                 gpu = Gpu::open();
@@ -1069,14 +1091,16 @@ mod stats {
                 gpu = None;
             }
             let g = gpu.as_mut().and_then(|g| g.sample());
-            set(c, g);
+            let t = if wt { temp::read() } else { None };
+            set(c, g, t);
             std::thread::sleep(std::time::Duration::from_secs(1));
         }
-        set(None, None);
+        set(None, None, None);
         RUNNING.store(false, Ordering::SeqCst);
         // asked again in the moment it was stopping
-        if WANT_CPU.load(Ordering::Relaxed) || WANT_GPU.load(Ordering::Relaxed) {
-            want(WANT_CPU.load(Ordering::Relaxed), WANT_GPU.load(Ordering::Relaxed));
+        let (wc, wg, wt) = (WANT_CPU.load(Ordering::Relaxed), WANT_GPU.load(Ordering::Relaxed), WANT_TEMP.load(Ordering::Relaxed));
+        if wc || wg || wt {
+            want(wc, wg, wt);
         }
     }
 
@@ -1160,6 +1184,98 @@ mod stats {
                 let list = std::slice::from_raw_parts(items, count as usize);
                 let sum: f64 = list.iter().filter(|i| i.FmtValue.CStatus == 0).map(|i| i.FmtValue.Anonymous.doubleValue).sum();
                 Some(sum.round().clamp(0.0, 100.0) as u32)
+            }
+        }
+    }
+
+    /// The graphics card's temperature the way Task Manager reads it: the display driver reports it
+    /// to Windows (D3DKMT adapter performance data, Windows 10 2004 and later), for NVIDIA, AMD and
+    /// Intel cards alike, no administrator rights and no extra programs. The hottest card wins
+    /// (a built-in graphics chip next to a real card often reports nothing).
+    #[cfg(windows)]
+    mod temp {
+        use std::ffi::c_void;
+
+        #[repr(C)]
+        #[derive(Default, Clone, Copy)]
+        struct Luid {
+            low: u32,
+            high: i32,
+        }
+        #[repr(C)]
+        #[derive(Default, Clone, Copy)]
+        struct AdapterInfo {
+            h_adapter: u32,
+            luid: Luid,
+            num_sources: u32,
+            precise_present: i32,
+        }
+        #[repr(C)]
+        struct EnumAdapters2 {
+            num: u32,
+            adapters: *mut AdapterInfo,
+        }
+        #[repr(C)]
+        struct QueryAdapterInfo {
+            h_adapter: u32,
+            kind: i32,
+            data: *mut c_void,
+            size: u32,
+        }
+        #[repr(C)]
+        #[derive(Default)]
+        struct PerfData {
+            physical_index: u32,
+            memory_frequency: u64,
+            max_memory_frequency: u64,
+            max_memory_frequency_oc: u64,
+            memory_bandwidth: u64,
+            pcie_bandwidth: u64,
+            fan_rpm: u32,
+            power: u32,
+            /// tenths of a degree Celsius
+            temperature: u32,
+            power_state_override: u8,
+        }
+        #[repr(C)]
+        struct CloseAdapter {
+            h_adapter: u32,
+        }
+        const KMTQAITYPE_ADAPTERPERFDATA: i32 = 62;
+
+        #[link(name = "gdi32")]
+        extern "system" {
+            fn D3DKMTEnumAdapters2(p: *mut EnumAdapters2) -> i32;
+            fn D3DKMTQueryAdapterInfo(p: *mut QueryAdapterInfo) -> i32;
+            fn D3DKMTCloseAdapter(p: *mut CloseAdapter) -> i32;
+        }
+
+        pub fn read() -> Option<u32> {
+            unsafe {
+                let mut e = EnumAdapters2 { num: 0, adapters: std::ptr::null_mut() };
+                if D3DKMTEnumAdapters2(&mut e) != 0 || e.num == 0 {
+                    return None;
+                }
+                let mut list = vec![AdapterInfo::default(); e.num as usize];
+                e.adapters = list.as_mut_ptr();
+                if D3DKMTEnumAdapters2(&mut e) != 0 {
+                    return None;
+                }
+                let mut best: Option<u32> = None;
+                for a in list.iter().take(e.num as usize) {
+                    let mut perf = PerfData::default();
+                    let mut q = QueryAdapterInfo { h_adapter: a.h_adapter, kind: KMTQAITYPE_ADAPTERPERFDATA, data: &mut perf as *mut _ as *mut c_void, size: std::mem::size_of::<PerfData>() as u32 };
+                    if D3DKMTQueryAdapterInfo(&mut q) == 0 {
+                        let c = (perf.temperature + 5) / 10;
+                        // 0 = the driver doesn't report it; anything past 150 °C is not a reading
+                        if (1..=150).contains(&c) {
+                            best = Some(best.map_or(c, |b: u32| b.max(c)));
+                        }
+                    }
+                    let mut cl = CloseAdapter { h_adapter: a.h_adapter };
+                    let _ = D3DKMTCloseAdapter(&mut cl);
+                }
+                best
             }
         }
     }

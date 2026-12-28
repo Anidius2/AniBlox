@@ -143,6 +143,11 @@ fn original(dir: &Path, guid: &str, rel: &str) -> Option<Vec<u8>> {
     std::fs::read(if b.exists() { b } else { dir.join(rel) }).ok()
 }
 
+/// `original` for the constructor (visual.rs).
+pub fn original_file(dir: &Path, guid: &str, rel: &str) -> Option<Vec<u8>> {
+    original(dir, guid, rel)
+}
+
 fn custom_asset(kind: &str) -> Option<PathBuf> {
     let rd = std::fs::read_dir(assets_dir()).ok()?;
     // files only: Assets also holds folders (the emoji fonts cache is "emoji"), which aren't the player's file
@@ -254,6 +259,10 @@ fn overlay(dir: &Path, guid: &str, m: &ModSettings) -> Res<BTreeMap<String, Vec<
                 }
             }
         }
+    }
+    // the constructor's own pictures last: each is a choice for exactly that file
+    for (rel, path) in crate::visual::files() {
+        out.insert(rel, std::fs::read(&path).ctx("Конструктор модов")?);
     }
     Ok(out)
 }

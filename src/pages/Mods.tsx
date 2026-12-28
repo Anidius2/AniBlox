@@ -6,6 +6,7 @@ import { useStore } from "../store";
 import { GuideWindow } from "../components/GuideWindow";
 import { ModCatalog } from "../components/ModCatalog";
 import { ThemeMod } from "../components/ThemeMod";
+import { VisualMods } from "../components/VisualMods";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 
 type Kind = "death" | "cursor" | "font" | "shiftlock" | "emoji" | `snd-${string}`;
@@ -157,6 +158,8 @@ export function Mods() {
       <ModSetsBar reload={load} />
 
       <div className="mgrid">
+        <VisualMods m={m} set={set} />
+
         <ThemeMod m={m} set={set} />
 
         <section className="mod" data-filedrop="cursor">
@@ -376,7 +379,7 @@ function SoundsMod({ info, m, set, pick, reload }: { info: ModsInfo | null; m: M
   };
   let n = 0;
   return (
-    <section className="mod mod--wide">
+    <section className="mod mod--wide snd">
       <div className="mod__icon"><Icon name="sound" size={22} /></div>
       <h2 className="mod__title">{L("Звуки", "Sounds")}</h2>
       <div className="sgroups">

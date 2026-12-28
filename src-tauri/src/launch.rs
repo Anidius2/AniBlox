@@ -293,6 +293,7 @@ fn watch(app: &AppHandle, since: u64) {
                         if code != 0 && !procs::ended_by_us(pid) {
                             crate::util::log(format!("Roblox {pid} ended with code {code:#x}: a crash"));
                             crate::notify::crash(&app, code);
+                            crate::replay::mark("crash", code);
                         }
                     }
                 }

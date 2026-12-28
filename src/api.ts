@@ -12,6 +12,11 @@ export interface Settings {
   closeRobloxFully: boolean;
   /** lost connection / idle kick → join the same server again */
   autoRejoin: boolean;
+  /** a summary opens when Roblox closes */
+  sessionReport?: boolean;
+  voiceAssistant?: boolean;
+  voiceReply?: boolean;
+  secondScreen?: boolean;
   robloxPriority: "normal" | "above" | "high";
   /** trim Roblox's memory every N minutes, 0 = off */
   trimMemoryMin: number;
@@ -136,12 +141,12 @@ export interface ThemeSettings {
 }
 
 /** The in-game overlay. */
-export type OverlayRow = "fps" | "ping" | "server" | "players" | "region" | "time" | "cpu" | "gpu";
+export type OverlayRow = "fps" | "ping" | "server" | "players" | "region" | "time" | "cpu" | "gpu" | "temp";
 export type OverlayStyle = "stack" | "line" | "plate" | "chips" | "mini" | "big";
 export type NoteStyle = "card" | "line" | "text";
 export interface OverlaySettings {
   on: boolean; fps: boolean; ping: boolean; server: boolean; corner: "tl" | "tr" | "bl" | "br"; x: number; y: number; scale: number; rot: number;
-  players: boolean; region: boolean; time: boolean; cpu: boolean; gpu: boolean;
+  players: boolean; region: boolean; time: boolean; cpu: boolean; gpu: boolean; temp?: boolean;
   /** the rows in the order they're shown */
   order: OverlayRow[];
   style: OverlayStyle;
@@ -343,6 +348,24 @@ export interface Session {
   privateServer: boolean;
   game: GameInfo | null;
   since: number;
+}
+
+export interface SecondInfo { on: boolean; url: string | null; error: string | null; watching: boolean }
+export interface DiscoverGame { universeId: number; placeId: number; name: string; players: number; rating: number; votes: number; genre: string; subGenre: string; icon: string; paid: boolean; whyRu: string; whyEn: string }
+export interface Discovery { forYou: DiscoverGame[]; gems: DiscoverGame[]; all: Omit<DiscoverGame, "whyRu" | "whyEn">[]; taste: string[]; fromHistory: boolean }
+export interface VisualItem { id: string; cat: "loading" | "sky" | "effects"; name: string; changed: boolean; preview: string; faces: number }
+export interface VoiceStatus { supported: boolean; ready: boolean; progress: number | null; sizeMb: number }
+
+export interface ReplaySegment {
+  placeId: number; rootPlaceId: number; universeId: number; name: string; icon: string;
+  location: string; jobId: string; privateServer: boolean; start: number; end: number;
+}
+export interface ReplaySample { t: number; fps: number | null; ping: number | null }
+export interface ReplayMark { t: number; kind: "disconnect" | "rejoin" | "crash" | string; code: number }
+export interface ReplayRun { id: number; end: number; segments: ReplaySegment[]; samples: ReplaySample[]; marks: ReplayMark[] }
+export interface ReplayBrief {
+  id: number; end: number; segments: ReplaySegment[];
+  fpsAvg: number | null; pingAvg: number | null; drops: number; crashes: number;
 }
 
 export interface HistoryEntry {
@@ -582,6 +605,23 @@ export const api = {
   shotsRestore: (file: string) => invoke<void>("shots_restore", { file }),
   shotsDrag: (path: string) => invoke<boolean>("shots_drag", { path }),
   clearHistory: () => invoke<void>("activity_clear_history"),
+  replayList: () => invoke<ReplayBrief[]>("replay_list"),
+  replayGet: (id: number) => invoke<ReplayRun>("replay_get", { id }),
+  replayClear: () => invoke<void>("replay_clear"),
+  voiceStatus: () => invoke<VoiceStatus>("voice_status"),
+  voiceInstall: () => invoke<VoiceStatus>("voice_install"),
+  voiceRemove: () => invoke<VoiceStatus>("voice_remove"),
+  voiceTestSpeak: () => invoke<void>("voice_test_speak"),
+  secondScreenInfo: () => invoke<SecondInfo>("second_screen_info"),
+  secondScreenUnlink: () => invoke<void>("second_screen_unlink"),
+  discover: () => invoke<Discovery>("discover"),
+  discoverHide: (universeId: number) => invoke<void>("discover_hide", { universeId }),
+  discoverUnhideAll: () => invoke<number>("discover_unhide_all"),
+  visualItems: () => invoke<VisualItem[]>("visual_items"),
+  visualRecolor: (ids: string[], color: string) => invoke<number>("visual_recolor", { ids, color }),
+  visualReplace: (id: string, pngs: string[]) => invoke<void>("visual_replace", { id, pngs }),
+  visualReset: (ids: string[]) => invoke<void>("visual_reset", { ids }),
+  visualSkyFace: (name: string) => invoke<number | null>("visual_sky_face", { name }),
   discordRefresh: () => invoke<void>("discord_refresh"),
   discordState: () => invoke<DiscordState>("discord_state"),
   account: () => invoke<Account | null>("account"),

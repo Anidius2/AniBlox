@@ -3,6 +3,7 @@ import { DragGhost } from "./drag";
 import { FolderView } from "./pages/Folders";
 import { openPalette, Palette } from "./components/Palette";
 import { WhatsNew } from "./components/WhatsNew";
+import { SessionSummary } from "./components/SessionReport";
 import { LinksAsk } from "./components/LinksAsk";
 import { ImportAsk } from "./components/ImportAsk";
 import { Bell } from "./components/Bell";
@@ -518,6 +519,7 @@ export function App() {
       <DragGhost />
       <Palette />
       <WhatsNew />
+      <SessionSummary />
       <LinksAsk />
       <ImportAsk />
       <SelectionBar />

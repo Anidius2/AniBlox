@@ -25,6 +25,11 @@ mod patch;
 mod overlay;
 mod procs;
 mod protocol;
+mod replay;
+mod voice;
+mod visual;
+mod discover;
+mod second;
 mod shortcuts;
 mod rsettings;
 mod servers;
@@ -172,6 +177,7 @@ pub fn run() {
             shots::start(app.handle());
             studio::start(app.handle());
             hotkeys::reload(app.handle());
+            second::start(app.handle());
             system::check_on_start(app.handle());
             patch::check_on_start(app.handle());
             launch::watch_if_running(app.handle());
@@ -325,6 +331,23 @@ pub fn run() {
             net::net_open_settings,
             servers::friends_in_game,
             blocked::blocked_count,
+            replay::replay_list,
+            replay::replay_get,
+            replay::replay_clear,
+            voice::voice_status,
+            voice::voice_install,
+            voice::voice_remove,
+            voice::voice_test_speak,
+            visual::visual_items,
+            visual::visual_recolor,
+            visual::visual_replace,
+            visual::visual_reset,
+            visual::visual_sky_face,
+            discover::discover,
+            discover::discover_hide,
+            discover::discover_unhide_all,
+            second::second_screen_info,
+            second::second_screen_unlink,
             blocked::server_blocked,
             studio::studio_status,
             studio::studio_install,

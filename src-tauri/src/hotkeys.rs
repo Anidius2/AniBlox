@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
 
 /// Every action with its default keys; the order is the order in settings.
-pub const ACTIONS: [(&str, &str); 9] = [
+pub const ACTIONS: [(&str, &str); 10] = [
     ("rejoin", "Ctrl+Alt+R"),
     ("hop", "Ctrl+Alt+N"),
     ("friend", "Ctrl+Alt+J"),
@@ -18,6 +18,8 @@ pub const ACTIONS: [(&str, &str); 9] = [
     ("kill", "Ctrl+Alt+Q"),
     ("studio", "Ctrl+Alt+S"),
     ("overlay", "Alt+O"),
+    // held down while speaking
+    ("voice", "Alt+V"),
 ];
 
 pub fn defaults() -> BTreeMap<String, String> {
@@ -99,8 +101,12 @@ mod win {
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
                 if msg.message == WM_HOTKEY {
-                    if let Some((action, _)) = list.get(msg.wParam.0.wrapping_sub(1)) {
-                        let (app, action) = (app.clone(), action.clone());
+                    if let Some((action, (_, vk))) = list.get(msg.wParam.0.wrapping_sub(1)) {
+                        let (app, action, vk) = (app.clone(), action.clone(), *vk);
+                        if action == "voice" {
+                            std::thread::spawn(move || crate::voice::on_hotkey(&app, vk));
+                            continue;
+                        }
                         std::thread::spawn(move || run(&app, &action));
                     }
                 }

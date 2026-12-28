@@ -274,6 +274,7 @@ const HOTKEYS: Array<[string, string, string]> = [
   ["kill", "Закрыть Roblox", "Close Roblox"],
   ["studio", "Открыть последний проект в Studio", "Open the last project in Studio"],
   ["overlay", "Двигать оверлей в игре", "Move the overlay in the game"],
+  ["voice", "Голосовой помощник (держать, пока говорите)", "Voice assistant (hold while speaking)"],
 ];
 
 /** "Ctrl+Alt+R" from a key press; null while only modifiers are held. */
@@ -452,6 +453,14 @@ export function RobloxExtras() {
           <span className="muted small">{L("При потере связи или кике за бездействие — повторный вход на тот же сервер", "On a lost connection or an idle kick — joins the same server again")}</span>
         </div>
         <Toggle on={settings.autoRejoin ?? false} label="auto-rejoin" onChange={(v) => void update({ autoRejoin: v })} />
+      </div>
+
+      <div className="setting">
+        <div className="setting__text">
+          <span className="strong">{L("Итог сессии", "Session summary")}</span>
+          <span className="muted small">{L("После закрытия Roblox — окно с играми, FPS, пингом и обрывами. Все сессии есть в «Активности»", "After Roblox closes — a window with the games, FPS, ping and drops. All sessions are in Activity")}</span>
+        </div>
+        <Toggle on={settings.sessionReport ?? true} label="session-report" onChange={(v) => void update({ sessionReport: v })} />
       </div>
 
       <div className="setting">

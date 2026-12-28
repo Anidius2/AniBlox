@@ -1,0 +1,230 @@
+//! Session reports: one "session" runs from Roblox starting to Roblox closing (rejoins and game
+//! switches stay inside it). While it runs, FPS and ping are noted every few seconds, each server
+//! stay is a segment, and drops, rejoins and crashes are marked on the timeline. The last 30 are
+//! kept in sessions.json; the Activity page shows them, and a summary can open when Roblox closes.
+
+use crate::activity::Session;
+use crate::settings::SettingsStore;
+use crate::util::{data_dir, read_json, write_json, Res};
+use serde::{Deserialize, Serialize};
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter, Manager};
+
+const KEEP: usize = 30;
+/// seconds between two samples
+const STEP: u64 = 5;
+/// past this many samples, every other one is dropped (about 5.5 hours at 5 s, then 10 s…)
+const MAX_SAMPLES: usize = 4000;
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Segment {
+    pub place_id: u64,
+    pub root_place_id: u64,
+    pub universe_id: u64,
+    pub name: String,
+    pub icon: String,
+    pub location: String,
+    pub job_id: String,
+    pub private_server: bool,
+    /// unix seconds
+    pub start: u64,
+    pub end: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Sample {
+    /// seconds from the session's start
+    pub t: u32,
+    pub fps: Option<u16>,
+    pub ping: Option<u16>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Mark {
+    /// seconds from the session's start
+    pub t: u32,
+    /// disconnect | rejoin | crash
+    pub kind: String,
+    /// Roblox's reason code for a disconnect, the exit code for a crash
+    pub code: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Run {
+    /// the session's start, unix seconds (also its id)
+    pub id: u64,
+    pub end: u64,
+    pub segments: Vec<Segment>,
+    pub samples: Vec<Sample>,
+    pub marks: Vec<Mark>,
+}
+
+static CURRENT: Mutex<Option<Run>> = Mutex::new(None);
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+fn path() -> std::path::PathBuf {
+    data_dir().join("sessions.json")
+}
+
+fn all() -> Vec<Run> {
+    read_json(&path()).unwrap_or_default()
+}
+
+fn with<R>(f: impl FnOnce(&mut Run) -> R) -> Option<R> {
+    CURRENT.lock().ok()?.as_mut().map(f)
+}
+
+/// Roblox started: a new session begins (and its sampler).
+pub fn begin(app: &AppHandle) {
+    {
+        let Ok(mut c) = CURRENT.lock() else { return };
+        if c.is_some() {
+            return;
+        }
+        *c = Some(Run { id: now(), ..Default::default() });
+    }
+    let app = app.clone();
+    let id = with(|r| r.id).unwrap_or(0);
+    std::thread::spawn(move || sampler(app, id));
+}
+
+/// A server stay ended (left, switched game, rejoined): it becomes a segment.
+pub fn segment(s: &Session, end: u64) {
+    if s.place_id == 0 || s.since == 0 {
+        return;
+    }
+    let g = s.game.clone().unwrap_or_default();
+    with(|r| {
+        r.segments.push(Segment {
+            place_id: s.place_id,
+            root_place_id: g.root_place_id,
+            universe_id: s.universe_id.max(g.universe_id),
+            name: g.name,
+            icon: g.icon,
+            location: s.location.clone(),
+            job_id: s.job_id.clone(),
+            private_server: s.private_server,
+            start: s.since,
+            end,
+        })
+    });
+}
+
+/// Something worth a mark on the timeline: "disconnect", "rejoin", "crash".
+pub fn mark(kind: &str, code: u32) {
+    with(|r| {
+        let t = now().saturating_sub(r.id) as u32;
+        r.marks.push(Mark { t, kind: kind.into(), code });
+    });
+}
+
+/// Roblox closed: the session is saved; the summary opens if that's turned on.
+pub fn end(app: &AppHandle) {
+    let Some(mut run) = CURRENT.lock().ok().and_then(|mut c| c.take()) else { return };
+    run.end = now();
+    // nothing played (opened and closed, a failed start): not worth a report
+    if run.segments.is_empty() {
+        return;
+    }
+    let mut list = all();
+    list.retain(|r| r.id != run.id);
+    list.insert(0, run.clone());
+    list.truncate(KEEP);
+    let _ = write_json(&path(), &list);
+    let _ = app.emit("replay:new", run.id);
+    if app.state::<SettingsStore>().get().session_report {
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.unminimize();
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+        let _ = app.emit("replay:show", run.id);
+    }
+}
+
+/// Every few seconds while Roblox runs and a game is being played: FPS (from the FPS helper, if
+/// it's set up) and the ping to the server.
+fn sampler(app: AppHandle, id: u64) {
+    let mut last_ip = String::new();
+    loop {
+        std::thread::sleep(Duration::from_secs(STEP));
+        // this session ended (a new one has its own sampler)
+        let Some(start) = with(|r| r.id).filter(|&s| s == id) else { break };
+        let s = app.state::<crate::activity::ActivityHub>().session();
+        if s.status != "playing" {
+            continue;
+        }
+        let fps = crate::overlay::fps_now().map(|f| f.min(u16::MAX as u32) as u16);
+        let ping = if s.server_ip.is_empty() {
+            None
+        } else {
+            last_ip.clone_from(&s.server_ip);
+            crate::servers::icmp_ping(&last_ip).map(|p| p.min(u16::MAX as u32) as u16)
+        };
+        let t = now().saturating_sub(start) as u32;
+        with(|r| {
+            r.samples.push(Sample { t, fps, ping });
+            if r.samples.len() > MAX_SAMPLES {
+                let thin: Vec<Sample> = r.samples.iter().step_by(2).copied().collect();
+                r.samples = thin;
+            }
+        });
+    }
+}
+
+/// A session in the list: what was played and how it went, without the samples.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RunBrief {
+    pub id: u64,
+    pub end: u64,
+    pub segments: Vec<Segment>,
+    pub fps_avg: Option<u32>,
+    pub ping_avg: Option<u32>,
+    pub drops: u32,
+    pub crashes: u32,
+}
+
+fn avg(v: impl Iterator<Item = u16>) -> Option<u32> {
+    let (mut sum, mut n) = (0u64, 0u64);
+    for x in v {
+        sum += x as u64;
+        n += 1;
+    }
+    (n > 0).then(|| (sum / n) as u32)
+}
+
+fn brief(r: &Run) -> RunBrief {
+    RunBrief {
+        id: r.id,
+        end: r.end,
+        segments: r.segments.clone(),
+        fps_avg: avg(r.samples.iter().filter_map(|s| s.fps)),
+        ping_avg: avg(r.samples.iter().filter_map(|s| s.ping)),
+        drops: r.marks.iter().filter(|m| m.kind == "disconnect").count() as u32,
+        crashes: r.marks.iter().filter(|m| m.kind == "crash").count() as u32,
+    }
+}
+
+#[tauri::command]
+pub fn replay_list() -> Vec<RunBrief> {
+    all().iter().map(brief).collect()
+}
+
+#[tauri::command]
+pub fn replay_get(id: u64) -> Res<Run> {
+    all().into_iter().find(|r| r.id == id).ok_or_else(|| "Сессия не найдена".to_string())
+}
+
+#[tauri::command]
+pub fn replay_clear() -> Res<()> {
+    write_json(&path(), &Vec::<Run>::new())
+}

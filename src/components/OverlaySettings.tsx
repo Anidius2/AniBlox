@@ -6,7 +6,7 @@ import { Icon } from "./Icon";
 import { OVERLAY_SAMPLE, PanelBody } from "../Overlay";
 import { NoteCard, SAMPLE_NOTE } from "../OverlayNote";
 
-const ALL_ROWS: OverlayRow[] = ["fps", "ping", "server", "players", "region", "time", "cpu", "gpu"];
+const ALL_ROWS: OverlayRow[] = ["fps", "ping", "server", "players", "region", "time", "cpu", "gpu", "temp"];
 
 /** The rows in the chosen order, every one of them (new ones at the end). */
 const ordered = (o: OverlaySettings): OverlayRow[] => {
@@ -60,6 +60,7 @@ export function OverlaySettingsTile() {
     time: [L("Время в игре", "Time in the game"), L("Сколько идёт текущая игра.", "How long the current game has been going.")],
     cpu: [L("Загрузка процессора", "Processor load"), L("Всего компьютера, в процентах.", "The whole computer, in percent.")],
     gpu: [L("Загрузка видеокарты", "Graphics card load"), L("Всеми программами, как в Диспетчере задач.", "By all programs, like in Task Manager.")],
+    temp: [L("Температура видеокарты", "Graphics card temperature"), L("Как в Диспетчере задач: NVIDIA, AMD и Intel, без других программ.", "As in Task Manager: NVIDIA, AMD and Intel, no other programs needed.")],
   };
   const looks: [OverlayStyle, string][] = [["stack", L("Столбик", "Stack")], ["line", L("Строка", "Line")], ["plate", L("Плашка", "Plate")], ["chips", L("Чипы", "Chips")], ["mini", L("Мини", "Mini")], ["big", L("Крупный", "Big")]];
   const noteLooks: [NoteStyle, string][] = [["card", L("Карточка", "Card")], ["line", L("Строка", "Line")], ["text", L("Текст", "Text")]];

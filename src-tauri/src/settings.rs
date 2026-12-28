@@ -33,6 +33,14 @@ pub struct Settings {
     pub multi_instance: bool,
     /// lost connection / kicked for being idle → join the same server again
     pub auto_rejoin: bool,
+    /// a summary of the session (games, FPS and ping, drops) opens when Roblox closes
+    pub session_report: bool,
+    /// voice assistant (hold Alt+V); its files are downloaded when it's turned on
+    pub voice_assistant: bool,
+    /// the assistant answers out loud too (Windows' own voice)
+    pub voice_reply: bool,
+    /// the overlay's numbers on a phone in the home network (second.rs)
+    pub second_screen: bool,
     /// Roblox's process priority while it runs: "normal" (left alone), "above", "high"
     pub roblox_priority: String,
     /// trim Roblox's memory every N minutes (0 = never)
@@ -139,7 +147,10 @@ pub struct OverlaySettings {
     /// the processor's and the graphics card's load, in percent
     pub cpu: bool,
     pub gpu: bool,
-    /// the rows in the order they're shown (ids: fps ping server players region time cpu gpu)
+    /// the graphics card's temperature (what Task Manager shows; any NVIDIA, AMD or Intel card)
+    #[serde(default)]
+    pub temp: bool,
+    /// the rows in the order they're shown (ids: fps ping server players region time cpu gpu temp)
     pub order: Vec<String>,
     /// the panel's look: stack | line | plate | chips | mini | big
     pub style: String,
@@ -211,7 +222,7 @@ impl Default for OverlayNotes {
 pub const OVERLAY_STYLES: [&str; 6] = ["stack", "line", "plate", "chips", "mini", "big"];
 
 /// Every row the panel can show, in the default order.
-pub const OVERLAY_ROWS: [&str; 8] = ["fps", "ping", "server", "players", "region", "time", "cpu", "gpu"];
+pub const OVERLAY_ROWS: [&str; 9] = ["fps", "ping", "server", "players", "region", "time", "cpu", "gpu", "temp"];
 
 impl OverlaySettings {
     /// The rows turned on, in the chosen order (unknown ids dropped, new ones added at the end).
@@ -226,6 +237,7 @@ impl OverlaySettings {
             "time" => self.time,
             "cpu" => self.cpu,
             "gpu" => self.gpu,
+            "temp" => self.temp,
             _ => false,
         }
     }
@@ -294,6 +306,7 @@ impl OverlaySettings {
                 "time" => self.time,
                 "cpu" => self.cpu,
                 "gpu" => self.gpu,
+                "temp" => self.temp,
                 _ => false,
             })
             .map(String::from)
@@ -318,6 +331,7 @@ impl Default for OverlaySettings {
             time: false,
             cpu: false,
             gpu: false,
+            temp: false,
             order: Vec::new(),
             style: "stack".into(),
             notes: OverlayNotes::default(),
@@ -349,6 +363,10 @@ impl Default for Settings {
             import_asked: false,
             multi_instance: false,
             auto_rejoin: false,
+            session_report: true,
+            voice_assistant: false,
+            voice_reply: true,
+            second_screen: false,
             roblox_priority: "normal".into(),
             trim_memory_min: 0,
             companions: Vec::new(),

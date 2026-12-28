@@ -251,6 +251,9 @@ pub fn push_discord(app: &AppHandle, s: &Session) {
 fn finish_session(app: &AppHandle) {
     let hub = app.state::<ActivityHub>();
     let ended = hub.session.lock().map(|s| s.clone()).unwrap_or_default();
+    if ended.status == "playing" {
+        crate::replay::segment(&ended, now());
+    }
     // sessions shorter than 10 s are replays of an old log or failed joins
     if ended.place_id > 0 && ended.since > 0 && now().saturating_sub(ended.since) >= 10 {
         let g = ended.game.clone().unwrap_or_default();
@@ -334,6 +337,7 @@ fn handle(app: &AppHandle, ev: Event) {
         }
         // 1: kicked for being idle, 277: the connection was lost (as Fishstrap and Froststrap read them)
         Event::Disconnect(code) => {
+            crate::replay::mark("disconnect", code);
             if code == 1 || code == 277 {
                 app.state::<ActivityHub>().dropped.store(true, Ordering::SeqCst);
             }
@@ -354,6 +358,7 @@ fn rejoin(app: &AppHandle, place: u64, job: String) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        crate::replay::mark("rejoin", 0);
         let ru = app.state::<crate::settings::SettingsStore>().get().is_ru();
         crate::notify::info(&app, if ru { "Связь с сервером потеряна — перезаход" } else { "Lost the server — rejoining" }.to_string());
         if app.state::<crate::settings::SettingsStore>().get().multi_instance && procs::roblox_running() {
@@ -369,6 +374,7 @@ pub fn start(app: &AppHandle, since: u64) {
     if hub.running.swap(true, Ordering::SeqCst) {
         return;
     }
+    crate::replay::begin(app);
     let app = app.clone();
     std::thread::spawn(move || {
         let mut current: Option<(PathBuf, u64)> = None;
@@ -422,6 +428,7 @@ pub fn start(app: &AppHandle, since: u64) {
             std::thread::sleep(Duration::from_millis(if idle_ticks > 3 { 1000 } else { 250 }));
         }
         finish_session(&app);
+        crate::replay::end(&app);
         crate::tune::roblox_stopped();
         app.state::<ActivityHub>().running.store(false, Ordering::SeqCst);
         // mod picks changed while Roblox was open: put them in place now

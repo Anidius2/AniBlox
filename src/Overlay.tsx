@@ -27,6 +27,7 @@ interface Data {
   since?: number;
   cpu?: number | null;
   gpu?: number | null;
+  temp?: number | null;
   /** the main panel's rows that are on, in order */
   rows?: string[];
   /** the main panel's look */
@@ -59,7 +60,7 @@ export const NOTE_SIZE: Record<NoteStyle, [number, number]> = { card: [360, 96],
 /** What the panel shows while it is being moved and no game data has come yet. */
 const SAMPLE: Data = {
   fps: 144, ping: 38, serverFps: 59.8, serverPing: 74, showFps: true, showPing: true, showServer: false, corner: "tr", scale: 1, rot: 0, fpsMissing: false,
-  players: 24, maxPlayers: 30, region: "Frankfurt, DE", since: Math.floor(Date.now() / 1000) - 1834, cpu: 37, gpu: 64,
+  players: 24, maxPlayers: 30, region: "Frankfurt, DE", since: Math.floor(Date.now() / 1000) - 1834, cpu: 37, gpu: 64, temp: 61,
 };
 
 const STYLES: OverlayStyle[] = ["stack", "line", "plate", "chips", "mini", "big"];
@@ -128,6 +129,8 @@ function linesOf(id: string, d: Data, L: (ru: string, en: string) => string): Li
   if (id === "time") return d.since ? [["time", clock(d.since), L("в игре", "in game"), ""]] : [];
   if (id === "cpu") return [["cpu", d.cpu != null ? `${d.cpu}%` : "…", L("ЦП", "CPU"), tone(d.cpu ?? null, 70, 90, false)]];
   if (id === "gpu") return [["gpu", d.gpu != null ? `${d.gpu}%` : "…", L("ГП", "GPU"), tone(d.gpu ?? null, 85, 97, false)]];
+  // the card's temperature: yellow from 80 °C, red from 88 °C (most cards slow down around 90)
+  if (id === "temp") return [["temp", d.temp != null ? `${d.temp}°` : "…", L("ГП °C", "GPU °C"), tone(d.temp ?? null, 80, 88, false)]];
   return [];
 }
 
@@ -203,7 +206,7 @@ export function Overlay() {
 function editData(d: Data | null): Data {
   if (!d || !(d.fps || d.ping)) return { ...SAMPLE, style: d?.style };
   const out = { ...d };
-  for (const k of ["serverFps", "serverPing", "players", "maxPlayers", "cpu", "gpu"] as const) if (out[k] == null) (out as Record<string, unknown>)[k] = SAMPLE[k];
+  for (const k of ["serverFps", "serverPing", "players", "maxPlayers", "cpu", "gpu", "temp"] as const) if (out[k] == null) (out as Record<string, unknown>)[k] = SAMPLE[k];
   if (!out.region) out.region = SAMPLE.region;
   if (!out.since) out.since = SAMPLE.since;
   return out;

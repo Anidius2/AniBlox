@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { Sessions } from "../components/SessionReport";
 import { listen } from "@tauri-apps/api/event";
 import { api, hopServer, inviteLink, type DiscordState, type HistoryEntry, type Session } from "../api";
 import { errorInEnglish } from "../errors";
@@ -152,6 +153,8 @@ export function Activity() {
       </div>
 
       <Stats history={history} />
+
+      <Sessions />
 
       <section className="tile">
         <div className="tile__head">
