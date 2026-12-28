@@ -1,6 +1,6 @@
 [package]
 name = "aniblox"
-version = "0.1.7-beta"
+version = "0.1.7"
 license = "MIT"
 description = "AniBlox — Roblox launcher by Anidius"
 authors = ["Anidius"]
