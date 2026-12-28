@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { api, hopServer, inviteLink, type HistoryEntry, type Session } from "../api";
+import { api, hopServer, inviteLink, type DiscordState, type HistoryEntry, type Session } from "../api";
+import { errorInEnglish } from "../errors";
 import { Icon } from "../components/Icon";
 import { useStore } from "../store";
 import { Gallery } from "./Gallery";
@@ -14,6 +15,40 @@ function duration(sec: number, ru: boolean): string {
 
 function when(ts: number, lang: string): string {
   return new Date(ts * 1000).toLocaleString(lang === "ru" ? "ru-RU" : "en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+/** Whether the Discord status actually reaches Discord (discord.rs), checked every few seconds
+ *  while the tile is open. Its own component, so the checks don't re-render the whole page. */
+function DiscordLink({ on }: { on: boolean }) {
+  const { L, lang } = useStore();
+  const [s, setS] = useState<DiscordState | null>(null);
+  useEffect(() => {
+    if (!on) return void setS(null);
+    let stop = false;
+    const tick = () => void api.discordState().then((x) => { if (!stop) setS(x); }).catch(() => {});
+    tick();
+    const t = window.setInterval(tick, 6000);
+    return () => { stop = true; window.clearInterval(t); };
+  }, [on]);
+  if (!on || !s || !s.kind) return null;
+  const why = lang === "ru" ? s.detail : errorInEnglish(s.detail);
+  const [tone, text] = (
+    {
+      ok: ["ok", L("Статус показан в Discord", "The status is shown in Discord")],
+      simple: ["warn", L("Статус показан без картинки игры и кнопки: Discord их не принял", "The status is shown without the game picture and button: Discord didn't accept them")],
+      idle: ["muted", L("Discord найден. Статус появится в игре", "Discord is found. The status appears in a game")],
+      none: ["warn", L("Приложение Discord не найдено. Статус работает с Discord для ПК", "The Discord app isn't found. The status works with Discord for PC")],
+      denied: ["bad", L("Нет доступа к Discord: Discord запущен от имени администратора, а AniBlox — нет", "No access to Discord: Discord runs as administrator and AniBlox doesn't")],
+      refused: ["bad", L(`Discord отклонил статус: ${why}`, `Discord refused the status: ${why}`)],
+    } as Record<string, [string, string]>
+  )[s.kind] ?? ["muted", ""];
+  if (!text) return null;
+  return (
+    <p className={`dlink dlink--${tone}`} title={s.kind === "simple" && why ? why : undefined}>
+      <i />
+      {text}
+    </p>
+  );
 }
 
 export function Activity() {
@@ -112,6 +147,7 @@ export function Activity() {
           </div>
           <label className="check"><input type="checkbox" checked={d.showRegion} onChange={(e) => void setDiscord({ showRegion: e.target.checked })} /> {L("Показывать регион сервера", "Show server region")}</label>
           <label className="check"><input type="checkbox" checked={d.showButton} onChange={(e) => void setDiscord({ showButton: e.target.checked })} /> {L("Кнопка «Страница игры»", "“Game page” button")}</label>
+          <DiscordLink on={d.enabled} />
         </section>
       </div>
 

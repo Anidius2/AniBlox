@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { api, type NoteStyle, type OverlayRow, type OverlaySettings, type OverlayStyle } from "../api";
 import { useStore } from "../store";
 import { Toggle } from "../pages/SettingsParts";
@@ -65,7 +65,11 @@ export function OverlaySettingsTile() {
   const noteLooks: [NoteStyle, string][] = [["card", L("Карточка", "Card")], ["line", L("Строка", "Line")], ["text", L("Текст", "Text")]];
   const order = ordered(o);
   const shown = order.filter((id) => o[id]);
-  const notes = o.notes ?? { on: true, x: 0.5, y: 0.1, scale: 1, style: "card" as NoteStyle };
+  const notes = o.notes ?? { on: true, x: 0.88, y: 0.9, scale: 1, style: "card" as NoteStyle };
+
+  // anything moved by hand: the panel, a detached row, or the pop-ups
+  const detachedCount = (o.groups?.length ?? 0) + Object.keys(o.detached ?? {}).length;
+  const moved = custom || o.scale !== 1 || o.rot !== 0 || detachedCount > 0 || notes.x !== 0.88 || notes.y !== 0.9 || !!o.mainStyle || (o.groups ?? []).some((g) => !!g.style) || notes.scale !== 1;
 
   const corners: [OverlaySettings["corner"], string][] = [["tl", L("Слева сверху", "Top left")], ["tr", L("Справа сверху", "Top right")], ["bl", L("Слева снизу", "Bottom left")], ["br", L("Справа снизу", "Bottom right")]];
 
@@ -82,8 +86,8 @@ export function OverlaySettingsTile() {
         <>
           <div className="setting setting--col">
             <div className="setting__text">
-              <span className="strong">{L("Вид", "Look")}</span>
-              <span className="muted small">{L("Как выглядит панель. На примерах — те строки, что включены ниже.", "How the panel looks. The samples show the rows turned on below.")}</span>
+              <span className="strong">{L("Стиль по умолчанию", "Default look")}</span>
+              <span className="muted small">{L("Для всех панелей, кроме тех, где стиль выбран отдельно: ПКМ по панели при настройке на экране. На примерах — включённые строки.", "For every panel except the ones with their own look: right-click a panel while setting it up on the screen. The samples show the rows turned on.")}</span>
             </div>
             <div className="ovlooks">
               {looks.map(([id, label], i) => (
@@ -97,9 +101,9 @@ export function OverlaySettingsTile() {
           <div className="setting setting--col">
             <div className="setting__text">
               <span className="strong">{L("Что показывать", "What to show")}</span>
-              <span className="muted small">{L("Порядок меняется перетаскиванием за ручку слева.", "Drag the handle on the left to change the order.")}</span>
+              <span className="muted small">{L("Порядок строк и панели настраиваются прямо на экране, кнопкой «Настроить» ниже. Выключенная строка, включённая снова, возвращается на своё место.", "The order of the rows and the panels are set right on the screen, with “Set up” below. A row turned off and on again comes back to its place.")}</span>
             </div>
-            <RowList order={order} on={(id) => Boolean(o[id])} info={info} onToggle={(id, v) => set({ [id]: v })} onOrder={(ids) => set({ order: ids })} />
+            <RowList order={order} on={(id) => Boolean(o[id])} info={info} onToggle={(id, v) => set({ [id]: v })} />
           </div>
           {o.fps && helper === false && (
             <div className="ovnote">
@@ -125,11 +129,19 @@ export function OverlaySettingsTile() {
               <span className="muted small">
                 {L(`Панель можно перетащить, изменить её размер и повернуть прямо на экране: кнопкой «Настроить» или в игре — ${keys}. Экран затемняется, панель обводится рамкой. Esc — готово.`, `The panel can be dragged, resized and turned right on the screen: with "Set up", or in the game with ${keys}. The screen darkens and the panel gets a frame. Esc when done.`)}
                 {custom && ` ${L("Сейчас панель стоит там, куда её перенесли.", "The panel is where it was moved to now.")}`}
+                {detachedCount > 0 && ` ${L(`Отдельных панелей: ${detachedCount}.`, `Separate panels: ${detachedCount}.`)}`}
               </span>
             </div>
             <div className="pf-acts">
               <button className="btn btn--small" onClick={() => void api.overlayEdit(true).catch(fail)}>{L("Настроить", "Set up")}</button>
-              {(custom || o.scale !== 1 || o.rot !== 0) && <button className="btn btn--small btn--ghost" onClick={() => set({ x: -1, y: -1, scale: 1, rot: 0 })}>{L("Вернуть в угол", "Back to the corner")}</button>}
+              {moved && (
+                <button
+                  className="btn btn--small btn--ghost"
+                  title={L("Главная панель — в выбранный угол, строки отдельных панелей — обратно в неё, уведомления — на место по умолчанию", "The main panel to its corner, the rows of separate panels back into it, pop-ups to their default place")}
+                  onClick={() => set({ x: -1, y: -1, scale: 1, rot: 0, detached: {}, groups: [], mainStyle: "", notes: { ...notes, x: 0.88, y: 0.9, scale: 1 } })}>
+                  {L("Сбросить положение", "Reset the position")}
+                </button>
+              )}
             </div>
           </div>
           <div className="setting">
@@ -170,45 +182,14 @@ export function OverlaySettingsTile() {
 
 
 /** The panel's rows: on/off, and their order by dragging the handle. */
-function RowList({ order, on, info, onToggle, onOrder }: {
+function RowList({ order, on, info, onToggle }: {
   order: OverlayRow[]; on: (id: OverlayRow) => boolean; info: Record<OverlayRow, [string, string]>;
-  onToggle: (id: OverlayRow, v: boolean) => void; onOrder: (ids: OverlayRow[]) => void;
+  onToggle: (id: OverlayRow, v: boolean) => void;
 }) {
-  const [list, setList] = useState(order);
-  const [dragging, setDragging] = useState<OverlayRow | null>(null);
-  const box = useRef<HTMLDivElement | null>(null);
-  // a new order from the settings (another window, undo): shown, unless a drag is on
-  const key = order.join();
-  useEffect(() => { if (!dragging) setList(order); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const grab = (id: OverlayRow) => (e: React.PointerEvent) => {
-    e.preventDefault();
-    setDragging(id);
-    let cur = list;
-    const move = (ev: PointerEvent) => {
-      const items = [...(box.current?.querySelectorAll<HTMLElement>(".ovrow") ?? [])];
-      // the place: after every row whose middle is above the pointer
-      let at = 0;
-      items.forEach((el) => { const r = el.getBoundingClientRect(); if (el.dataset.id !== id && ev.clientY > r.top + r.height / 2) at++; });
-      const rest = cur.filter((x) => x !== id);
-      const next = [...rest.slice(0, at), id, ...rest.slice(at)];
-      if (next.join() !== cur.join()) { cur = next; setList(next); }
-    };
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      setDragging(null);
-      if (cur.join() !== order.join()) onOrder(cur);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-  };
-
   return (
-    <div className="ovrows" ref={box}>
-      {list.map((id) => (
-        <div key={id} data-id={id} className={`ovrow ${dragging === id ? "ovrow--drag" : ""} ${on(id) ? "" : "ovrow--off"}`}>
-          <button className="ovrow__grip" onPointerDown={grab(id)} aria-label="↕"><i /><i /><i /></button>
+    <div className="ovrows">
+      {order.map((id) => (
+        <div key={id} data-id={id} className={`ovrow ovrow--flat ${on(id) ? "" : "ovrow--off"}`}>
           <div className="setting__text">
             <span className="strong">{info[id][0]}</span>
             <span className="muted small">{info[id][1]}</span>

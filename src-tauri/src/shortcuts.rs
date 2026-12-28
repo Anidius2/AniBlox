@@ -184,6 +184,66 @@ mod imp {
         }
         Ok(n)
     }
+
+    /// The Roblox icon as a PNG (for the "default" preview in the launcher): taken from the Roblox
+    /// client itself — AniBlox's, else the stock one — at 256 px.
+    pub fn roblox_icon_png(s: &crate::settings::Settings) -> Option<Vec<u8>> {
+        use windows::Win32::Graphics::Gdi::{CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HGDIOBJ};
+        use windows::Win32::UI::Shell::SHDefExtractIconW;
+        use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
+        let exe = crate::deploy::installed_dir(s).map(|d| d.join(crate::deploy::EXE)).filter(|e| e.exists()).map(|e| e.to_string_lossy().into_owned()).or_else(stock_exe)?;
+        unsafe {
+            let mut big = HICON::default();
+            SHDefExtractIconW(&HSTRING::from(exe.as_str()), 0, 0, Some(&mut big), None, 256).ok().ok()?;
+            if big.is_invalid() {
+                return None;
+            }
+            let mut info = ICONINFO::default();
+            let got = GetIconInfo(big, &mut info).is_ok();
+            let mut out = None;
+            if got && !info.hbmColor.is_invalid() {
+                let mut bm = BITMAP::default();
+                if GetObjectW(HGDIOBJ(info.hbmColor.0), std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut _ as *mut _)) != 0 && bm.bmWidth > 0 && bm.bmHeight > 0 {
+                    let (w, h) = (bm.bmWidth, bm.bmHeight);
+                    let mut bmi = BITMAPINFO::default();
+                    bmi.bmiHeader = BITMAPINFOHEADER {
+                        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                        biWidth: w,
+                        biHeight: -h, // top-down rows
+                        biPlanes: 1,
+                        biBitCount: 32,
+                        biCompression: BI_RGB.0,
+                        ..Default::default()
+                    };
+                    let mut px = vec![0u8; (w * h * 4) as usize];
+                    let dc = CreateCompatibleDC(None);
+                    let rows = GetDIBits(dc, info.hbmColor, 0, h as u32, Some(px.as_mut_ptr() as *mut _), &mut bmi, DIB_RGB_COLORS);
+                    let _ = DeleteDC(dc);
+                    if rows == h {
+                        let no_alpha = px.chunks(4).all(|p| p[3] == 0);
+                        for p in px.chunks_mut(4) {
+                            p.swap(0, 2); // BGRA → RGBA
+                            if no_alpha {
+                                p[3] = 255;
+                            }
+                        }
+                        if let Some(img) = image::RgbaImage::from_raw(w as u32, h as u32, px) {
+                            let mut png = std::io::Cursor::new(Vec::new());
+                            if img.write_to(&mut png, image::ImageFormat::Png).is_ok() {
+                                out = Some(png.into_inner());
+                            }
+                        }
+                    }
+                }
+            }
+            if got {
+                let _ = DeleteObject(HGDIOBJ(info.hbmColor.0));
+                let _ = DeleteObject(HGDIOBJ(info.hbmMask.0));
+            }
+            let _ = DestroyIcon(big);
+            out
+        }
+    }
 }
 
 #[cfg(not(windows))]
@@ -198,9 +258,20 @@ mod imp {
     pub fn give_back_from(_me: &str) -> Res<usize> {
         Ok(0)
     }
+    pub fn roblox_icon_png(_s: &crate::settings::Settings) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 pub use imp::{give_back, give_back_from, take};
+
+/// The usual Roblox icon (PNG, base64) for the "default" preview, taken from the Roblox client.
+#[tauri::command]
+pub async fn shortcut_default_icon(store: tauri::State<'_, crate::settings::SettingsStore>) -> Result<Option<String>, ()> {
+    use base64::Engine;
+    let s = store.get();
+    Ok(tauri::async_runtime::spawn_blocking(move || imp::roblox_icon_png(&s)).await.ok().flatten().map(|png| base64::engine::general_purpose::STANDARD.encode(png)))
+}
 
 /// The player's own picture for the Roblox shortcut (an .ico AniBlox made from their image).
 pub fn own_icon() -> Option<std::path::PathBuf> {

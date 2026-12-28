@@ -194,6 +194,10 @@ const PAIRS: Array<[string, string]> = [
   ["Roblox не отдал картинку", "Roblox didn't give the picture"],
   ["Картинка слишком большая", "The picture is too big"],
 
+  // ---- Discord status ----
+  ["Discord не ответил", "Discord didn't answer"],
+  ["без пояснения", "no reason given"],
+
   // ---- overlay ----
   ["Права администратора не выданы", "Administrator rights weren't granted"],
   ["Задание для счётчика FPS не создано", "The FPS counter task wasn't created"],

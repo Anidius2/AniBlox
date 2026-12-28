@@ -25,8 +25,30 @@ static EDIT: std::sync::Mutex<Option<(i32, i32, i32, i32)>> = std::sync::Mutex::
 static PENDING: std::sync::Mutex<Option<(f64, f64, f64, f64)>> = std::sync::Mutex::new(None);
 /// The pop-ups' place and size, moved while setting up (x, y, scale).
 static NOTE_PENDING: std::sync::Mutex<Option<(f64, f64, f64)>> = std::sync::Mutex::new(None);
-/// The whole set of detached rows, as the editor last had it (None = not changed this edit).
-static DETACHED_PENDING: std::sync::Mutex<Option<std::collections::BTreeMap<String, crate::settings::DetachedPos>>> = std::sync::Mutex::new(None);
+/// The panels as the editor last had them (None = not changed this edit).
+static LAYOUT_PENDING: std::sync::Mutex<Option<EditLayout>> = std::sync::Mutex::new(None);
+
+/// Everything about the panels the editor changes: all panels with their rows (the main one has the
+/// id "main"), and rows turned off from a panel's menu.
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct EditLayout {
+    groups: Vec<crate::settings::OverlayGroup>,
+    hide: Vec<String>,
+}
+
+/// A panel apart from the main one, as the overlay draws it: only rows that are on, its own look.
+#[derive(Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct GroupData {
+    id: String,
+    rows: Vec<String>,
+    x: f64,
+    y: f64,
+    scale: f64,
+    rot: f64,
+    style: String,
+}
 /// The Roblox window last seen in front (for moving the panel from the launcher).
 static LAST_AREA: std::sync::Mutex<Option<(i32, i32, i32, i32)>> = std::sync::Mutex::new(None);
 
@@ -85,8 +107,8 @@ struct OverlayData {
     /// the panel's centre, 0…1 of the game window (below 0: it stands in `corner`)
     x: f64,
     y: f64,
-    /// rows pulled out of the panel to their own spot (id → centre, 0…1)
-    detached: std::collections::BTreeMap<String, crate::settings::DetachedPos>,
+    /// the other panels (each with its own place, size, turn and look)
+    groups: Vec<GroupData>,
 }
 
 // ---------- the FPS helper (runs elevated, from the scheduled task) ----------
@@ -238,15 +260,17 @@ pub async fn overlay_fps_remove() -> Res<FpsHelper> {
 
 // ---------- the panel ----------
 
+/// The game's window, last seen in front (kept so the setup can follow it while the setup itself
+/// has the focus, e.g. when the game goes fullscreen or back with F11).
+static GAME_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
 /// The Roblox window when it's in front: its client area in screen pixels.
 #[cfg(windows)]
 fn roblox_area() -> Option<(i32, i32, i32, i32)> {
-    use windows::Win32::Foundation::{POINT, RECT};
-    use windows::Win32::Graphics::Gdi::ClientToScreen;
-    use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetForegroundWindow, GetWindowThreadProcessId, IsIconic};
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
     unsafe {
         let hwnd = GetForegroundWindow();
-        if hwnd.is_invalid() || IsIconic(hwnd).as_bool() {
+        if hwnd.is_invalid() {
             return None;
         }
         let mut pid = 0u32;
@@ -254,17 +278,76 @@ fn roblox_area() -> Option<(i32, i32, i32, i32)> {
         if !crate::procs::roblox_pids().contains(&pid) {
             return None;
         }
+        GAME_HWND.store(hwnd.0 as isize, std::sync::atomic::Ordering::Relaxed);
+        client_area(hwnd)
+    }
+}
+
+/// The game's window wherever the focus is (the last one seen in front, while it still exists).
+#[cfg(windows)]
+fn game_window_area() -> Option<(i32, i32, i32, i32)> {
+    use windows::Win32::UI::WindowsAndMessaging::IsWindow;
+    let h = GAME_HWND.load(std::sync::atomic::Ordering::Relaxed);
+    if h == 0 {
+        return None;
+    }
+    let hwnd = windows::Win32::Foundation::HWND(h as *mut core::ffi::c_void);
+    unsafe {
+        if !IsWindow(Some(hwnd)).as_bool() {
+            return None;
+        }
+    }
+    client_area(hwnd)
+}
+
+#[cfg(windows)]
+fn client_area(hwnd: windows::Win32::Foundation::HWND) -> Option<(i32, i32, i32, i32)> {
+    use windows::Win32::Foundation::{POINT, RECT};
+    use windows::Win32::Graphics::Gdi::ClientToScreen;
+    use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, IsIconic};
+    unsafe {
+        if IsIconic(hwnd).as_bool() {
+            return None;
+        }
         let mut r = RECT::default();
         GetClientRect(hwnd, &mut r).ok()?;
         let mut p = POINT { x: 0, y: 0 };
         let _ = ClientToScreen(hwnd, &mut p);
-        Some((p.x, p.y, r.right - r.left, r.bottom - r.top))
+        let (w, h) = (r.right - r.left, r.bottom - r.top);
+        (w > 0 && h > 0).then_some((p.x, p.y, w, h))
     }
 }
 
 #[cfg(not(windows))]
 fn roblox_area() -> Option<(i32, i32, i32, i32)> {
     None
+}
+
+#[cfg(not(windows))]
+fn game_window_area() -> Option<(i32, i32, i32, i32)> {
+    None
+}
+
+/// How much of its screen the game window takes (the smaller side), 0.4–1. Everything on the
+/// overlay is sized by it, so a layout made in fullscreen looks the same, only smaller, in a
+/// window — and one made in a window the same in fullscreen.
+fn area_fit(app: &AppHandle, area: (i32, i32, i32, i32)) -> f64 {
+    let (x, y, aw, ah) = area;
+    let (cx, cy) = (x + aw / 2, y + ah / 2);
+    let mons = app.available_monitors().unwrap_or_default();
+    let m = mons
+        .iter()
+        .find(|m| {
+            let (p, z) = (m.position(), m.size());
+            cx >= p.x && cy >= p.y && cx < p.x + z.width as i32 && cy < p.y + z.height as i32
+        })
+        .cloned()
+        .or_else(|| app.primary_monitor().ok().flatten());
+    let Some(m) = m else { return 1.0 };
+    let z = m.size();
+    let f = (aw as f64 / z.width.max(1) as f64).min(ah as f64 / z.height.max(1) as f64);
+    // a window a few pixels short of the screen (a title bar, the taskbar) counts as full
+    if f > 0.9 { 1.0 } else { f.clamp(0.4, 1.0) }
 }
 
 /// Normally the panel ignores the mouse and never takes focus from the game; while it is being
@@ -297,10 +380,15 @@ fn place(w: &tauri::WebviewWindow, area: (i32, i32, i32, i32), _s: &crate::setti
     // the overlay window covers the whole game window; the page draws the panel and any detached
     // rows at their own fractions inside it, and stays click-through so it never blocks the game
     let (x, y, aw, ah) = area;
-    let k = w.scale_factor().unwrap_or(1.0) * crate::ui::grow(w.app_handle());
-    let _ = w.set_zoom(k);
+    let k = w.scale_factor().unwrap_or(1.0) * crate::ui::grow(w.app_handle()) * area_fit(w.app_handle(), area);
+    if ZOOM_NOW.swap((k * 1000.0) as i64, std::sync::atomic::Ordering::Relaxed) != (k * 1000.0) as i64 {
+        let _ = w.set_zoom(k);
+    }
     set_rect(w, x, y, aw, ah);
 }
+
+/// The zoom last given to the panel window (x1000), so it is set only when it changes.
+static ZOOM_NOW: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -316,8 +404,33 @@ pub struct EditState {
     note_y: f64,
     note_scale: f64,
     note_style: String,
-    /// rows pulled out of the panel, with their places (so the editor starts where it left off)
-    detached: std::collections::BTreeMap<String, crate::settings::DetachedPos>,
+    /// every panel with all its rows (turned off ones too); the main one is "main" and sits at x, y
+    groups: Vec<crate::settings::OverlayGroup>,
+    /// the common look (a panel with no look of its own uses it) and the rows that are on
+    def_style: String,
+    on_rows: Vec<String>,
+}
+
+/// The editor's starting state for these settings, the main panel's centre given.
+fn edit_state(s: &crate::settings::OverlaySettings, on: bool, x: f64, y: f64) -> EditState {
+    let (main, others) = s.layout();
+    let mut groups = vec![crate::settings::OverlayGroup { id: "main".into(), rows: main, x, y, scale: if s.scale > 0.0 { s.scale } else { 1.0 }, rot: s.rot, style: s.main_style.clone() }];
+    groups.extend(others);
+    EditState {
+        on,
+        x,
+        y,
+        scale: s.scale,
+        rot: s.rot,
+        note_on: s.notes.on,
+        note_x: s.notes.x,
+        note_y: s.notes.y,
+        note_scale: s.notes.scale,
+        note_style: s.notes.style.clone(),
+        groups,
+        def_style: s.style.clone(),
+        on_rows: s.rows(),
+    }
 }
 
 // ---------- AniBlox's pop-ups over the game ----------
@@ -328,7 +441,7 @@ const NOTE_LABEL: &str = "ovnote";
 fn note_size(style: &str) -> (f64, f64) {
     match style {
         "line" => (440.0, 56.0),
-        "text" => (440.0, 78.0),
+        "text" => (440.0, 88.0),
         _ => (360.0, 96.0),
     }
 }
@@ -349,7 +462,7 @@ pub fn show_note(app: &AppHandle) -> bool {
     }
     let g = crate::ui::grow(app);
     let (bw, bh) = note_size(&s.notes.style);
-    let k = s.notes.scale.clamp(0.5, 2.0) * g;
+    let k = s.notes.scale.clamp(0.5, 2.0) * g * area_fit(app, (ax, ay, aw, ah));
     let built = WebviewWindowBuilder::new(app, NOTE_LABEL, WebviewUrl::App("index.html#ovnote".into()))
         .title("AniBlox")
         .inner_size(bw * k, bh * k)
@@ -406,6 +519,8 @@ fn ensure_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
         .build();
     match built {
         Ok(w) => {
+            // a fresh window starts at zoom 1: let the next placing set it
+            ZOOM_NOW.store(0, std::sync::atomic::Ordering::Relaxed);
             let _ = w.set_zoom(g);
             clickthrough(&w, true);
             Some(w)
@@ -449,17 +564,21 @@ fn start_edit(app: &AppHandle) {
         return;
     }
     // over the game when one is open, otherwise right over the screen
-    let game = if crate::procs::roblox_running() { roblox_area().or_else(|| *LAST_AREA.lock().unwrap_or_else(|e| e.into_inner())) } else { None };
+    let game = if crate::procs::roblox_running() {
+        roblox_area().or_else(game_window_area).or_else(|| *LAST_AREA.lock().unwrap_or_else(|e| e.into_inner()))
+    } else {
+        None
+    };
     let (Some(area), Some(w)) = (game.or_else(|| screen_area(app)), ensure_window(app)) else {
         let _ = ru;
         return;
     };
     // where the panel stands now, as a share of that area
-    let (x, y, aw, ah) = area;
+    let (_, _, aw, ah) = area;
     let (cx, cy) = if s.x >= 0.0 && s.y >= 0.0 {
         (s.x, s.y)
     } else {
-        let k = w.scale_factor().unwrap_or(1.0) * crate::ui::grow(app);
+        let k = w.scale_factor().unwrap_or(1.0) * crate::ui::grow(app) * area_fit(app, area);
         let (bw, bh) = *BOX.lock().unwrap_or_else(|e| e.into_inner());
         let (hx, hy) = ((12.0 + bw / 2.0) * k / aw.max(1) as f64, (12.0 + bh / 2.0) * k / ah.max(1) as f64);
         (if s.corner.ends_with('l') { hx } else { 1.0 - hx }, if s.corner.starts_with('b') { 1.0 - hy } else { hy })
@@ -473,14 +592,14 @@ fn start_edit(app: &AppHandle) {
     if let Ok(mut p) = NOTE_PENDING.lock() {
         *p = None;
     }
-    if let Ok(mut p) = DETACHED_PENDING.lock() {
+    if let Ok(mut p) = LAYOUT_PENDING.lock() {
         *p = None;
     }
-    set_rect(&w, x, y, aw, ah);
+    place(&w, area, &s);
     clickthrough(&w, false);
     let _ = w.show();
     let _ = w.set_focus();
-    let st = EditState { on: true, x: cx.clamp(0.0, 1.0), y: cy.clamp(0.0, 1.0), scale: s.scale, rot: s.rot, note_on: s.notes.on, note_x: s.notes.x, note_y: s.notes.y, note_scale: s.notes.scale, note_style: s.notes.style.clone(), detached: s.detached.clone() };
+    let st = edit_state(&s, true, cx.clamp(0.0, 1.0), cy.clamp(0.0, 1.0));
     if let Ok(mut e) = EDIT_STATE.lock() {
         *e = Some(st.clone());
     }
@@ -503,10 +622,10 @@ fn finish_edit(app: &AppHandle) {
     }
     let moved = PENDING.lock().map(|mut p| p.take()).unwrap_or(None);
     let note = NOTE_PENDING.lock().map(|mut p| p.take()).unwrap_or(None);
-    let detached = DETACHED_PENDING.lock().map(|mut p| p.take()).unwrap_or(None);
+    let layout = LAYOUT_PENDING.lock().map(|mut p| p.take()).unwrap_or(None);
     let store = app.state::<SettingsStore>();
     let mut s = store.get().overlay;
-    if moved.is_some() || note.is_some() || detached.is_some() {
+    if moved.is_some() || note.is_some() || layout.is_some() {
         if let Some((x, y, scale, rot)) = moved {
             s.x = x.clamp(0.0, 1.0);
             s.y = y.clamp(0.0, 1.0);
@@ -518,12 +637,8 @@ fn finish_edit(app: &AppHandle) {
             s.notes.y = y.clamp(0.0, 1.0);
             s.notes.scale = scale.clamp(0.5, 2.0);
         }
-        if let Some(mut d) = detached {
-            for p in d.values_mut() {
-                p.x = p.x.clamp(0.0, 1.0);
-                p.y = p.y.clamp(0.0, 1.0);
-            }
-            s.detached = d;
+        if let Some(l) = layout {
+            apply_layout(&mut s, l);
         }
         if let Ok(v) = serde_json::to_value(&s) {
             let _ = store.patch(serde_json::json!({ "overlay": v }));
@@ -531,7 +646,7 @@ fn finish_edit(app: &AppHandle) {
         // the launcher's settings page shows the new place (and doesn't write the old one back)
         let _ = app.emit("settings:reload", ());
     }
-    let _ = app.emit_to(LABEL, "overlay:edit", EditState { on: false, x: s.x, y: s.y, scale: s.scale, rot: s.rot, note_on: s.notes.on, note_x: s.notes.x, note_y: s.notes.y, note_scale: s.notes.scale, note_style: s.notes.style.clone(), detached: s.detached.clone() });
+    let _ = app.emit_to(LABEL, "overlay:edit", edit_state(&s, false, s.x, s.y));
     if let Some(w) = app.get_webview_window(LABEL) {
         clickthrough(&w, true);
         // straight back to the panel's own size, not a moment later
@@ -572,13 +687,52 @@ pub fn overlay_edit_move(x: f64, y: f64, scale: f64, rot: f64, what: Option<Stri
     }
 }
 
-/// The whole set of detached rows, as the editor has it now (a row pulled out, moved, or docked
-/// back). Saved on "Done".
+/// The panels as the editor has them now (a row moved, pulled out, put into a panel; a panel
+/// moved, sized, turned, restyled). Saved on "Done".
 #[tauri::command]
-pub fn overlay_edit_detached(map: std::collections::BTreeMap<String, crate::settings::DetachedPos>) {
-    if map.values().all(|p| p.x.is_finite() && p.y.is_finite()) {
-        if let Ok(mut p) = DETACHED_PENDING.lock() {
-            *p = Some(map);
+pub fn overlay_edit_layout(layout: EditLayout) {
+    let ok = layout.groups.iter().all(|g| [g.x, g.y, g.scale, g.rot].iter().all(|v| v.is_finite()));
+    if ok && layout.groups.iter().any(|g| g.id == "main") {
+        if let Ok(mut p) = LAYOUT_PENDING.lock() {
+            *p = Some(layout);
+        }
+    }
+}
+
+/// Writes the editor's panels into the settings: the main one's place and rows, the others,
+/// and rows turned off from a panel's menu.
+fn apply_layout(s: &mut crate::settings::OverlaySettings, l: EditLayout) {
+    let valid = |r: &String| crate::settings::OVERLAY_ROWS.contains(&r.as_str());
+    let mut seen: Vec<String> = Vec::new();
+    let mut others = Vec::new();
+    for g in l.groups {
+        let rows: Vec<String> = g.rows.iter().filter(|r| valid(r) && !seen.contains(r)).cloned().collect();
+        seen.extend(rows.iter().cloned());
+        let style = if crate::settings::OVERLAY_STYLES.contains(&g.style.as_str()) { g.style.clone() } else { String::new() };
+        if g.id == "main" {
+            s.x = g.x.clamp(0.0, 1.0);
+            s.y = g.y.clamp(0.0, 1.0);
+            s.scale = g.scale.clamp(0.5, 3.0);
+            s.rot = g.rot;
+            s.order = rows;
+            s.main_style = style;
+        } else if !rows.is_empty() {
+            others.push(crate::settings::OverlayGroup { id: g.id, rows, x: g.x.clamp(0.0, 1.0), y: g.y.clamp(0.0, 1.0), scale: g.scale.clamp(0.5, 3.0), rot: g.rot, style });
+        }
+    }
+    s.groups = others;
+    s.detached.clear();
+    for id in l.hide {
+        match id.as_str() {
+            "fps" => s.fps = false,
+            "ping" => s.ping = false,
+            "server" => s.server = false,
+            "players" => s.players = false,
+            "region" => s.region = false,
+            "time" => s.time = false,
+            "cpu" => s.cpu = false,
+            "gpu" => s.gpu = false,
+            _ => {}
         }
     }
 }
@@ -600,6 +754,9 @@ pub async fn overlay_edit_cancel(app: AppHandle) {
             *p = None;
         }
         if let Ok(mut p) = NOTE_PENDING.lock() {
+            *p = None;
+        }
+        if let Ok(mut p) = LAYOUT_PENDING.lock() {
             *p = None;
         }
         let _ = tauri::async_runtime::spawn_blocking(move || finish_edit(&app)).await;
@@ -635,7 +792,54 @@ async fn server_state(place: u64, job: &str) -> Option<ServerState> {
 }
 
 /// Watches the game once a second: shows the panel over Roblox while a game is in front, feeds it.
+/// Follows the game window closely (fullscreen ↔ window with F11, moving or resizing the window):
+/// the panels move with it at once instead of with the next second's data, and the setup follows
+/// it too while the setup has the focus.
+fn follow(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            let Some(w) = app.get_webview_window(LABEL) else { continue };
+            if !w.is_visible().unwrap_or(false) {
+                continue;
+            }
+            let editing = *EDIT.lock().unwrap_or_else(|e| e.into_inner());
+            match editing {
+                None => {
+                    let Some(now) = roblox_area() else { continue };
+                    let was = *LAST_AREA.lock().unwrap_or_else(|e| e.into_inner());
+                    if was != Some(now) {
+                        if let Ok(mut l) = LAST_AREA.lock() {
+                            *l = Some(now);
+                        }
+                        let s = app.state::<SettingsStore>().get().overlay;
+                        place(&w, now, &s);
+                    }
+                }
+                Some(was) => {
+                    // only a setup over the game follows it (not one opened over the screen)
+                    if !crate::procs::roblox_running() {
+                        continue;
+                    }
+                    let Some(now) = game_window_area() else { continue };
+                    if now != was {
+                        if let Ok(mut e) = EDIT.lock() {
+                            *e = Some(now);
+                        }
+                        if let Ok(mut l) = LAST_AREA.lock() {
+                            *l = Some(now);
+                        }
+                        let s = app.state::<SettingsStore>().get().overlay;
+                        place(&w, now, &s);
+                    }
+                }
+            }
+        }
+    });
+}
+
 pub fn start(app: &AppHandle) {
+    follow(app.clone());
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let mut data = OverlayData::default();
@@ -673,6 +877,11 @@ pub fn start(app: &AppHandle) {
             let Some(area) = area else {
                 stats::want(false, false);
                 if let Some(w) = app.get_webview_window(LABEL) {
+                    // the panels fold away before the window goes (the game closed, the overlay turned off)
+                    if w.is_visible().unwrap_or(false) {
+                        let _ = app.emit_to(LABEL, "overlay:bye", ());
+                        tokio::time::sleep(Duration::from_millis(300)).await;
+                    }
                     if !s.on {
                         let _ = w.close();
                     } else {
@@ -693,13 +902,20 @@ pub fn start(app: &AppHandle) {
             data.corner = s.corner.clone();
             data.scale = s.scale;
             data.rot = s.rot;
-            data.rows = s.rows();
-            data.style = s.style.clone();
+            // the main panel shows its rows that are on; the other panels likewise, each in its own look
+            let (main, others) = s.layout();
+            let style_of = |own: &str| if own.is_empty() { s.style.clone() } else { own.to_string() };
+            data.rows = main.into_iter().filter(|r| s.row_on(r)).collect();
+            data.style = style_of(&s.main_style);
             data.x = s.x;
             data.y = s.y;
-            // only rows that are turned on; a stale id is dropped
-            let on = s.rows();
-            data.detached = s.detached.iter().filter(|(id, _)| on.contains(*id)).map(|(k, v)| (k.clone(), *v)).collect();
+            data.groups = others
+                .into_iter()
+                .filter_map(|g| {
+                    let rows: Vec<String> = g.rows.into_iter().filter(|r| s.row_on(r)).collect();
+                    (!rows.is_empty()).then(|| GroupData { id: g.id, rows, x: g.x, y: g.y, scale: g.scale, rot: g.rot, style: style_of(&g.style) })
+                })
+                .collect();
             data.region = session.location.clone();
             data.since = session.since;
             stats::want(s.cpu, s.gpu);

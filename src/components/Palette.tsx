@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { api, hopServer, type FavGame, type HistoryEntry } from "../api";
 import { useLiveHistory } from "../history";
 import { addedGames, folders } from "../library";
-import { anyOf, recentGames, searchGamesFor, useFriends } from "../pages/Games";
+import { anyOf, knownPlace, placeLine, recentGames, searchGamesFor, useFriends } from "../pages/Games";
 import { openFolderCentered } from "../pages/Folders";
 import { openSettingsTab } from "../pages/Settings";
 import { usePresence } from "../presence";
@@ -137,7 +137,9 @@ export function Palette() {
     // ---- friends in a game ----
     for (const f of friends) {
       const name = f.displayName || f.name;
-      out.push({ id: `f:${f.id}`, title: L(`Зайти к ${name}`, `Join ${name}`), hint: f.game, group: G.friend, img: f.avatar, icon: "users", words: `${f.name} ${f.game}`,
+      const where = f.jobId ? knownPlace(f.jobId) : null;
+      const hint = [f.game, where ? placeLine(where, L("ru", "en") === "ru") : ""].filter(Boolean).join(" · ");
+      out.push({ id: `f:${f.id}`, title: L(`Зайти к ${name}`, `Join ${name}`), hint, group: G.friend, img: f.avatar, icon: "users", words: `${f.name} ${f.game}`,
         run: () => play(`roblox://experiences/start?placeId=${f.placeId}&gameInstanceId=${f.jobId}`) });
     }
 

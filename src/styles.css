@@ -372,6 +372,7 @@ textarea.input { resize: vertical; width: 100%; }
 /* home bottom rows */
 .home { grid-template-rows: auto auto auto; align-content: start; }
 .home__row { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 10px; }
+.home__rowin { display: flex; flex-direction: column; gap: 10px; }
 .section-title { font-size: 16px; }
 .strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
 .ghosts { position: relative; display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; }
@@ -419,6 +420,15 @@ textarea.input { resize: vertical; width: 100%; }
 .srv__stat { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; font-size: 13px; color: var(--muted); }
 .srv__age--old { color: var(--warn); }
 .srv__where { font-size: 13px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* someone from the block list may be on this server */
+.srv__blocked { display: inline-flex; align-items: center; gap: 4px; margin-right: 8px; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 700;
+  color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); vertical-align: 1px; animation: pop .35s var(--spring) both; }
+/* a friend's server: city and ping */
+/* the ping never gets cut: the city gives way first */
+.friend__where { display: flex; align-items: center; gap: 5px; min-width: 0; font-weight: 600; }
+.friend__city { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .85; }
+.friend__ping { flex: 0 0 auto; white-space: nowrap; font-weight: 700; }
+.friend__wait { display: block; width: 90px; height: 10px; margin-top: 3px; border-radius: 4px; }
 .more { align-self: center; }
 .loading { display: flex; justify-content: center; gap: 6px; padding: 18px; }
 .loading span { width: 12px; height: 12px; border-radius: 4px; background: var(--accent); animation: bounce 1s var(--ease) infinite; }
@@ -1745,6 +1755,10 @@ html.is-mini .blocks__b, html.is-mini .cube, html.is-mini .pad__mark, html.is-mi
 .ov__row b { display: inline-block; font-weight: 800; transition: color .3s; animation: ovTone .5s var(--spring); }
 .ov { animation: ovIn .5s var(--spring) both; }
 @keyframes ovIn { from { opacity: 0; scale: .8; } }
+/* the game closed / the overlay turned off / a panel emptied: it folds away */
+.ovw--bye .ov, .ovpos--bye .ov { animation: ovOut .26s cubic-bezier(.5,0,.75,0) both; }
+.ovw--bye .ov__row, .ovpos--bye .ov__row { animation: none; }
+@keyframes ovOut { to { opacity: 0; scale: .82; translate: 0 6px; } }
 @keyframes ovRow { from { opacity: 0; translate: -8px 0; } }
 @keyframes ovTone { 0% { scale: 1; } 35% { scale: 1.28; } 100% { scale: 1; } }
 .ov__row span { font-size: 11px; font-weight: 700; color: rgba(255,255,255,.82); }
@@ -1770,17 +1784,14 @@ html.is-mini .blocks__b, html.is-mini .cube, html.is-mini .pad__mark, html.is-mi
 @keyframes oveKnob { from { opacity: 0; scale: 0; } }
 .ove__val { animation: oveVal .35s var(--spring) both; }
 @keyframes oveVal { from { opacity: .4; scale: .85; } }
-.ove__hint { position: absolute; top: 24px; left: 50%; transform: translateX(-50%); width: min(540px, 92%); padding: 14px 18px; border-radius: 14px;
-  background: #121214; border: 1px solid rgba(255,255,255,.12); color: #fff; font: 500 13px/1.45 "Manrope", system-ui, sans-serif;
-  display: flex; flex-direction: column; gap: 6px; text-align: center; }
-.ove__hint b { font-weight: 800; font-size: 15px; }
-.ove__hint span { color: rgba(255,255,255,.72); }
-.ove__hint small { color: rgba(255,255,255,.45); font-size: 11.5px; }
-.ove__btns { display: flex; gap: 8px; justify-content: center; margin-top: 4px; }
-.ove__btns button { font: 700 13px "Manrope", system-ui, sans-serif; padding: 8px 14px; border-radius: 10px; border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.06); color: #fff; cursor: pointer; }
-.ove__btns button:hover { background: rgba(255,255,255,.12); }
-.ove__btns .ove__done { background: #fff; color: #111; border-color: #fff; }
-.ove__btns kbd { font: 700 10px "Manrope", system-ui, sans-serif; padding: 1px 5px; border-radius: 4px; background: rgba(0,0,0,.12); margin-left: 4px; }
+/* a small bar of buttons at the top; panels pass over it, and it steps aside while something is dragged */
+.ove__hint { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); padding: 6px; border-radius: 13px;
+  background: rgba(18,18,20,.9); border: 1px solid rgba(255,255,255,.12); color: #fff; display: flex; gap: 6px; transition: opacity .2s; }
+.ove--dragging .ove__hint { opacity: .2; pointer-events: none; }
+.ove__hint button { font: 700 13px "Manrope", system-ui, sans-serif; padding: 8px 14px; border-radius: 10px; border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.06); color: #fff; cursor: pointer; }
+.ove__hint button:hover { background: rgba(255,255,255,.12); }
+.ove__hint .ove__done { background: #fff; color: #111; border-color: #fff; }
+.ove__hint kbd { font: 700 10px "Manrope", system-ui, sans-serif; padding: 1px 5px; border-radius: 4px; background: rgba(0,0,0,.12); margin-left: 4px; }
 .ove__panel { position: absolute; padding: 8px 12px; border: 2px solid #fff; border-radius: 10px; cursor: move; touch-action: none; }
 .ove__panel:hover { background: rgba(255,255,255,.07); }
 .ove__turn { position: absolute; left: 50%; top: -30px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: #fff; cursor: grab; }
@@ -1854,9 +1865,11 @@ html[style*="color-scheme: light"] .menu, html[style*="color-scheme: light"] .to
 .ov--chips { flex-direction: row; flex-wrap: wrap; gap: 5px; max-width: 420px; text-shadow: none; font-size: 13.5px; }
 .ov--chips .ov__row { padding: 4px 10px; border-radius: 99px; background: rgba(12,12,16,.74); border: 1px solid rgba(255,255,255,.1); align-items: center; }
 .ov--chips .ov__row span { color: rgba(255,255,255,.62); }
-/* mini: small and quiet, the labels barely there */
-.ov--mini { font-size: 12px; gap: 0; }
-.ov--mini .ov__row span { font-size: 9px; opacity: .7; }
+/* mini: one slim dark bar, numbers side by side with tiny raised labels — for a corner */
+.ov--mini { flex-direction: row; flex-wrap: wrap; max-width: 380px; column-gap: 10px; row-gap: 0; padding: 3px 9px; border-radius: 8px;
+  background: rgba(8,8,12,.62); text-shadow: none; font-size: 12px; line-height: 1.25; }
+.ov--mini .ov__row { gap: 2px; }
+.ov--mini .ov__row span { font-size: 8px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: rgba(255,255,255,.5); align-self: flex-start; margin-top: 1px; }
 /* big: the first number large, the rest small under it */
 .ov--big { gap: 0; }
 .ov--big .ov__row--first { margin-bottom: 2px; }
@@ -1881,6 +1894,9 @@ html[style*="color-scheme: light"] .menu, html[style*="color-scheme: light"] .to
 .gn__body { display: flex; flex-direction: column; min-width: 0; }
 .gn__title { font-weight: 800; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gn__text { color: rgba(255,255,255,.74); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* the two lines cut long text with "…", and that cut also took the letters' tails (у, р, д, [ ])
+   and their outline on every side: room around the text inside the cut, the layout unchanged */
+.gn__title, .gn__text { padding: 3px 5px; margin: -3px -5px; }
 .gn__hint { margin-top: 2px; font-size: 11px; font-weight: 700; color: #8fd0ff; }
 .gn__bar { position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: rgba(255,255,255,.28); transform-origin: left; animation: gnBar linear both; }
 @keyframes gnBar { from { scale: 1 1; } to { scale: 0 1; } }
@@ -1893,7 +1909,7 @@ html[style*="color-scheme: light"] .menu, html[style*="color-scheme: light"] .to
 .gn--line .gn__body { flex-direction: row; gap: 6px; align-items: baseline; }
 .gn--line .gn__title { font-size: 13.5px; flex-shrink: 0; max-width: 45%; }
 /* text: no background, outlined like the panel's numbers */
-.gn--text { gap: 10px; text-shadow: 0 0 2px #000, 0 0 2px #000, 0 0 3px rgba(0,0,0,.85), 0 1px 3px rgba(0,0,0,.9); }
+.gn--text { gap: 10px; padding: 5px 8px; overflow: visible; text-shadow: 0 0 2px #000, 0 0 2px #000, 0 0 3px rgba(0,0,0,.85), 0 1px 3px rgba(0,0,0,.9); }
 .gn--text .gn__pic { width: 38px; height: 38px; box-shadow: 0 0 0 2px rgba(0,0,0,.5); }
 .gn--text .gn__title { font-size: 15.5px; }
 .gn--text .gn__text { color: #fff; font-weight: 700; }
@@ -1910,22 +1926,6 @@ html[style*="color-scheme: light"] .menu, html[style*="color-scheme: light"] .to
 .ove--out .ove__tag, .ove--out .ove__note .ove__size { opacity: 0; transition: opacity .15s; }
 
 /* a row pulled out of the panel, placed on its own (editor) */
-.ove__det { position: absolute; transform: translate(-50%, -50%); padding: 6px 10px; border: 2px dashed rgba(255,255,255,.9); border-radius: 12px;
-  cursor: move; touch-action: none; animation: oveFrame .5s var(--spring) both; transition: box-shadow .2s; }
-.ove__det:hover { background: rgba(255,255,255,.06); }
-.ove--out .ove__det { border-color: transparent; transition: border-color .18s; }
-.ove--out .ove__det .ove__tag, .ove--out .ove__det .ove__dock { opacity: 0; transition: opacity .15s; }
-.ove__dock { position: absolute; right: -10px; top: -10px; width: 20px; height: 20px; display: grid; place-items: center; border: 0; border-radius: 50%;
-  background: #fff; color: #111; font-size: 13px; line-height: 1; cursor: pointer; }
-.ove__dock:hover { scale: 1.12; }
-/* the strip of rows you can pull out */
-.ove__pull { position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
-  max-width: 92%; padding: 10px 14px; border-radius: 12px; background: #121214; border: 1px solid rgba(255,255,255,.12);
-  color: rgba(255,255,255,.72); font: 600 12px "Manrope", system-ui, sans-serif; animation: oveHint .5s var(--spring) both; }
-.ove--out .ove__pull { animation: oveHintOut .2s ease both; }
-.ove__pull button { font: 700 12px "Manrope", system-ui, sans-serif; padding: 5px 11px; border-radius: 99px; border: 1px solid rgba(255,255,255,.18);
-  background: rgba(255,255,255,.07); color: #fff; cursor: pointer; }
-.ove__pull button:hover { background: rgba(255,255,255,.16); }
 
 /* Settings → Overlay: the six looks, each a live sample over a dark "game" */
 .ovlooks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
@@ -1952,6 +1952,7 @@ html[style*="color-scheme: light"] .menu, html[style*="color-scheme: light"] .to
   transition: opacity .2s, box-shadow .2s, scale .2s var(--spring); }
 .ovrow .setting__text { flex: 1; min-width: 0; }
 .ovrow--off .setting__text { opacity: .55; }
+.ovrow--flat { padding-left: 14px; }
 .ovrow--drag { scale: 1.02; box-shadow: 0 10px 28px rgba(0,0,0,.25); border-color: var(--accent); z-index: 1; }
 .ovrow__grip { flex-shrink: 0; display: grid; gap: 3px; padding: 8px 6px; border: 0; background: none; cursor: grab; touch-action: none; border-radius: 8px; }
 .ovrow__grip:hover { background: color-mix(in srgb, var(--text) 7%, transparent); }
@@ -1965,3 +1966,128 @@ html[style*="color-scheme: light"] .menu, html[style*="color-scheme: light"] .to
 
 /* two sub-options under a setting */
 .subset { display: flex; flex-direction: column; gap: 8px; padding-left: 2px; }
+
+/* Discord tile: whether the status reaches Discord */
+.dlink { display: flex; align-items: baseline; gap: 8px; margin: 10px 0 0; font-size: 12.5px; line-height: 1.4; color: var(--muted); animation: fadeUp .35s var(--spring) both; }
+.dlink i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; translate: 0 -1px; }
+.dlink--ok i { background: var(--ok); }
+.dlink--warn i { background: var(--warn); }
+.dlink--bad { color: var(--text); }
+.dlink--bad i { background: var(--danger); }
+[data-motion="off"] .dlink { animation: none; }
+
+/* a block that arrives after the page (friends playing): unfolds its height instead of jumping
+   everything below it down */
+.unfold { display: grid; animation: unfold .5s var(--spring) both; }
+.unfold > * { min-height: 0; overflow: hidden; }
+@keyframes unfold { from { grid-template-rows: 0fr; opacity: 0; } to { grid-template-rows: 1fr; opacity: 1; } }
+[data-motion="off"] .unfold { animation: none; }
+
+/* ---------------------------------------------------------------- overlay panels and their setup */
+
+/* each setting row is an item: invisible in the game, a real box in the setup (grip, slide, gap) */
+.ov__item { display: contents; }
+.ov--line .ov__item + .ov__item > .ov__row:first-child::before { content: "·"; margin: 0 8px; color: rgba(255,255,255,.55); font-weight: 800; }
+.ov--edit { position: relative; }
+.ov--edit .ov__row { animation: none; }
+.ov--edit .ov__item { display: flex; flex-direction: column; position: relative; border-radius: 6px; transition: background .15s; }
+.ov--edit.ov--big .ov__item { gap: 0; }
+.ov--edit.ov--mini .ov__item { flex-direction: row; align-items: baseline; column-gap: 10px; }
+.ov--edit.ov--line .ov__item { flex-direction: row; align-items: baseline; }
+.ov--edit.ov--chips .ov__item { flex-direction: row; align-items: center; gap: 5px; }
+.ov--edit.ov--plate .ov__item { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline; }
+.ove__panel .ov__item:hover { background: rgba(255,255,255,.1); }
+.ov__item--hole { opacity: .28; outline: 1.5px dashed rgba(255,255,255,.75); outline-offset: 1px; background: rgba(255,255,255,.05) !important; }
+.ov__item--hole .ove__grip { display: none; }
+
+/* the grip: inside the row at its right end, the whole row's height to grab. It shows over the
+   whole row (in a row of numbers — over that number and the grip) and stays a moment after the
+   pointer leaves, so it can be reached; it grows with the panel and never leaves its frame */
+.ov--edit .ov__item { padding-right: 19px; }
+.ove__grip { position: absolute; right: 0; top: 0; bottom: 0; width: 17px; z-index: 2; cursor: grab; touch-action: none; display: grid; place-items: center;
+  opacity: 0; transition: opacity .16s ease .45s; }
+.ove__grip::before { content: ""; width: 11px; height: min(17px, 100%); border-radius: 4px;
+  background: radial-gradient(circle, #fff 1.25px, transparent 1.7px) 0 0 / 5.5px 5.66px, rgba(0,0,0,.42); box-shadow: 0 0 0 1px rgba(255,255,255,.35);
+  scale: .4; transition: scale .3s var(--spring) .45s, box-shadow .15s; }
+.ove__panel:not(.ove__panel--grab) .ov__item:hover > .ove__grip { opacity: 1; transition-delay: 0s; }
+.ove__panel:not(.ove__panel--grab) .ov__item:hover > .ove__grip::before { scale: 1; transition-delay: 0s; }
+.ove__grip:hover::before { scale: 1.2 !important; box-shadow: 0 0 0 1px #fff, 0 0 10px rgba(255,255,255,.5); }
+.ove__grip:active { cursor: grabbing; }
+.ove--dragging, .ove--dragging * { cursor: grabbing !important; }
+.ove--dragging .ove__grip { opacity: 0 !important; transition: opacity .1s !important; }
+/* pushed back inside the screen after a resize or a turn: it slides in */
+.ove__panel--settle { transition: left .3s var(--spring), top .3s var(--spring), border-color .2s; }
+
+/* held over a panel: its frame fills up with light; full — it pulses, release joins (on a layer of
+   its own, so the frame's own entrance doesn't replay when the pointer leaves) */
+.ove__panel::before { content: ""; position: absolute; inset: -2px; border-radius: 10px; pointer-events: none; }
+.ove__panel--target::before { animation: oveDwell .6s linear both; }
+@keyframes oveDwell {
+  from { box-shadow: 0 0 0 0 rgba(255,255,255,0), 0 0 0 0 rgba(140,205,255,0); background: rgba(255,255,255,0); }
+  to { box-shadow: 0 0 0 9px rgba(255,255,255,.2), 0 0 32px 6px rgba(140,205,255,.45); background: rgba(255,255,255,.13); }
+}
+.ove__panel--armed { border-color: #cfeaff; }
+.ove__panel--armed::before { background: rgba(255,255,255,.14); animation: oveArmed .9s ease-in-out infinite; }
+@keyframes oveArmed { 0%, 100% { box-shadow: 0 0 0 9px rgba(255,255,255,.2), 0 0 32px 6px rgba(140,205,255,.5); } 50% { box-shadow: 0 0 0 14px rgba(255,255,255,.12), 0 0 46px 12px rgba(140,205,255,.65); } }
+.ove__panel--armed > div:first-child { animation: oveArmedIn .38s var(--spring); }
+@keyframes oveArmedIn { 0% { scale: 1; } 45% { scale: 1.07; } 100% { scale: 1; } }
+.ove__join { position: absolute; left: 50%; bottom: calc(100% + 12px); translate: -50% 0; padding: 4px 10px; border-radius: 99px; background: #fff; color: #111; white-space: nowrap;
+  font: 800 11.5px "Manrope", system-ui, sans-serif; pointer-events: none; animation: oveJoin .38s var(--spring) both; }
+@keyframes oveJoin { from { opacity: 0; translate: -50% 8px; scale: .7; } }
+
+/* the row pulled out: lifted under the pointer; it tears off with a little stretch */
+.ove__ghost { position: absolute; z-index: 30; pointer-events: none; translate: -50% -50%; filter: drop-shadow(0 8px 12px rgba(0,0,0,.32)); animation: oveTorn .46s var(--spring) both; }
+.ove__ghostin .ov { padding: 4px 9px; border-radius: 9px; background: rgba(18,18,24,.62); outline: 2px solid rgba(255,255,255,.92); }
+.ove__ghost--armed .ove__ghostin .ov { outline-color: #cfeaff; box-shadow: 0 0 22px rgba(140,205,255,.55); }
+.ove__ghost--armed { animation: oveGhostArmed .32s var(--spring) both; }
+@keyframes oveTorn { 0% { scale: 1; } 30% { scale: 1.24 .86; } 62% { scale: .96 1.12; } 100% { scale: 1.08; } }
+@keyframes oveGhostArmed { 0% { scale: 1.08; } 50% { scale: .92; } 100% { scale: 1; } }
+.ove__plus { position: absolute; right: -9px; top: -9px; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 50%; background: #fff; color: #111;
+  font: 900 14px/1 "Manrope", system-ui, sans-serif; animation: oveJoin .3s var(--spring) both; }
+
+/* a panel that joined another flies into it and fades */
+.ove__fly { position: absolute; z-index: 25; pointer-events: none; translate: -50% -50%; padding: 8px 12px; border: 2px solid #fff; border-radius: 10px;
+  animation: oveFly .42s cubic-bezier(.55,0,.75,.3) forwards; }
+@keyframes oveFly { to { translate: calc(-50% + var(--tx)) calc(-50% + var(--ty)); scale: .2; opacity: 0; } }
+
+/* the panel menu (right click): glass, the looks open to the side with live previews */
+.ovm { position: absolute; z-index: 40; min-width: 210px; padding: 6px; border-radius: 13px; color: #fff; font: 700 13px "Manrope", system-ui, sans-serif;
+  background: rgba(22,22,28,.86); backdrop-filter: blur(18px) saturate(1.3); border: 1px solid rgba(255,255,255,.13); box-shadow: 0 18px 44px rgba(0,0,0,.55);
+  transform-origin: top left; animation: ovmIn .3s var(--spring) both; }
+@keyframes ovmIn { from { opacity: 0; scale: .82; translate: 0 -8px; } }
+.ovm__head { padding: 6px 10px 6px; font-size: 11px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: rgba(255,255,255,.45); }
+.ovm__it { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 8px 10px; border-radius: 8px; cursor: pointer;
+  transition: background .12s, translate .2s var(--spring); }
+.ovm__it:hover, .ovm__it--open { background: rgba(255,255,255,.1); }
+.ovm__it:active { translate: 0 1px; }
+.ovm__it--quiet { color: rgba(255,255,255,.7); }
+.ovm__arrow { width: 7px; height: 7px; border-right: 2px solid currentColor; border-top: 2px solid currentColor; rotate: 45deg; opacity: .7; transition: translate .2s var(--spring); }
+.ovm__it--open .ovm__arrow { translate: 2px -2px; opacity: 1; }
+.ovm__sep { height: 1px; margin: 5px 6px; background: rgba(255,255,255,.1); }
+.ovm__sub { position: absolute; left: calc(100% + 10px); top: -8px; width: 318px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 8px; border-radius: 13px;
+  background: rgb(24,24,30); border: 1px solid rgba(255,255,255,.13); box-shadow: 0 18px 44px rgba(0,0,0,.55);
+  cursor: default; animation: ovmSub .32s var(--spring) both; transform-origin: left top; }
+.ovm__sub--left { left: auto; right: calc(100% + 10px); transform-origin: right top; }
+@keyframes ovmSub { from { opacity: 0; translate: -12px 0; scale: .9; } }
+.ovm__sub--left { animation-name: ovmSubL; }
+@keyframes ovmSubL { from { opacity: 0; translate: 12px 0; scale: .9; } }
+.ovm__look { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 6px; border-radius: 10px; border: 1.5px solid transparent; background: rgba(255,255,255,.03);
+  color: #fff; font: inherit; cursor: pointer; animation: ovlookIn .4s var(--spring) both; animation-delay: calc(var(--i, 0) * 40ms);
+  transition: background .15s, border-color .15s, translate .25s var(--spring); }
+.ovm__look:hover { background: rgba(255,255,255,.09); translate: 0 -3px; }
+.ovm__look:active { translate: 0 0; scale: .96; }
+.ovm__look--on { border-color: rgba(255,255,255,.8); background: rgba(255,255,255,.08); }
+.ovm__lv { height: 62px; width: 100%; display: grid; place-items: center; overflow: hidden; pointer-events: none; }
+.ovm__lv .ov { animation: none; }
+.ovm__note { font-size: 11.5px; font-weight: 700; color: rgba(255,255,255,.45); }
+.ovm__ln { font-size: 11.5px; font-weight: 700; color: rgba(255,255,255,.82); }
+
+/* a short note in the setup ("Undone", "Panels joined") */
+.ove__toast { position: absolute; left: 50%; bottom: 28px; translate: -50% 0; padding: 8px 16px; border-radius: 99px; background: rgba(18,18,22,.92); color: #fff;
+  border: 1px solid rgba(255,255,255,.14); font: 700 12.5px "Manrope", system-ui, sans-serif; pointer-events: none;
+  animation: oveToastIn .35s var(--spring) both, oveToastOut .3s ease 2.2s forwards; }
+@keyframes oveToastIn { from { opacity: 0; translate: -50% 14px; scale: .9; } }
+@keyframes oveToastOut { to { opacity: 0; translate: -50% 8px; } }
+
+[data-motion="off"] .ove__ghost, [data-motion="off"] .ove__fly, [data-motion="off"] .ovm, [data-motion="off"] .ovm__sub, [data-motion="off"] .ovm__look { animation-duration: .01s; }
+.ove--out .ovm, .ove--out .ove__toast, .ove--out .ove__ghost { opacity: 0; transition: opacity .15s; }

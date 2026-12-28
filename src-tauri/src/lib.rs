@@ -4,6 +4,7 @@ mod dragout;
 mod shots;
 mod auth;
 mod backup;
+mod blocked;
 mod deploy;
 mod discord;
 mod fflags;
@@ -183,7 +184,7 @@ pub fn run() {
             overlay::overlay_edit,
             overlay::overlay_edit_state,
             overlay::overlay_edit_cancel,
-            overlay::overlay_edit_detached,
+            overlay::overlay_edit_layout,
             site::site_status,
             overlay::overlay_fps_status,
             overlay::overlay_fps_setup,
@@ -239,6 +240,7 @@ pub fn run() {
             activity::activity_history,
             activity::activity_clear_history,
             activity::discord_refresh,
+            discord::discord_state,
             auth::account,
             auth::accounts,
             auth::switch_account,
@@ -311,6 +313,7 @@ pub fn run() {
             mods::mods_sound,
             shortcuts::shortcut_icon_set,
             shortcuts::shortcut_icon_get,
+            shortcuts::shortcut_default_icon,
             wishlist::catalog_search,
             wishlist::wish_get,
             wishlist::wish_add,
@@ -321,6 +324,8 @@ pub fn run() {
             net::net_check,
             net::net_open_settings,
             servers::friends_in_game,
+            blocked::blocked_count,
+            blocked::server_blocked,
             studio::studio_status,
             studio::studio_install,
             studio::studio_open,

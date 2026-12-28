@@ -41,8 +41,12 @@ pub async fn list_servers(place_id: u64, order: String, cursor: Option<String>) 
         .map(|a| {
             a.iter()
                 .filter_map(|s| {
+                    let id = s["id"].as_str()?.to_string();
+                    // the players' avatar tokens, for the "someone you blocked" check
+                    let tokens: Vec<String> = s["playerTokens"].as_array().map(|t| t.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+                    crate::blocked::remember_tokens(&id, tokens);
                     Some(Server {
-                        id: s["id"].as_str()?.to_string(),
+                        id,
                         playing: s["playing"].as_u64().unwrap_or(0) as u32,
                         max_players: s["maxPlayers"].as_u64().unwrap_or(0) as u32,
                         fps: s["fps"].as_f64().unwrap_or(0.0),

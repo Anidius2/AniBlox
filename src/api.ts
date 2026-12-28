@@ -147,9 +147,16 @@ export interface OverlaySettings {
   style: OverlayStyle;
   /** AniBlox's pop-ups over the game */
   notes: { on: boolean; x: number; y: number; scale: number; style: NoteStyle };
-  /** rows pulled out of the panel to their own spot (id → centre, 0…1 of the game window) */
+  /** older settings' rows pulled out of the panel (they become one-row groups) */
   detached: Record<string, { x: number; y: number }>;
+  /** panels of rows apart from the main one */
+  groups: OverlayGroup[];
+  /** the main panel's own look ("" = the common one) */
+  mainStyle: OverlayStyle | "";
 }
+
+/** A panel of rows (rows turned off are kept in it, to come back to their place). The main one is "main". */
+export interface OverlayGroup { id: string; rows: OverlayRow[]; x: number; y: number; scale: number; rot: number; style: OverlayStyle | "" }
 
 /** The public profile page on aniblox.pages.dev/u/<name>. */
 export interface ProfileSettings { public: boolean; hours: boolean; top: boolean; recent: boolean; favs: boolean; bg: string }
@@ -240,6 +247,13 @@ export interface NetReport {
   tools: string[];
   dnsMs: number | null;
   httpMs: number | null;
+}
+
+/** Someone from the account's Roblox block list who may be on a server. */
+export interface BlockedUser {
+  id: number;
+  name: string;
+  displayName: string;
 }
 
 export interface ServerPlace {
@@ -466,6 +480,9 @@ export interface BackupSettings { enabled: boolean; everyMin: number; keep: numb
 export interface Plugin { name: string; on: boolean; size: number }
 export interface PluginsView { folder: string; list: Plugin[]; profiles: Record<string, string[]>; active: string }
 export interface StudioEntry { name: string; start: number; end: number }
+/** What happened with the Discord status last (discord.rs): idle · ok · simple · refused · none · denied. */
+export interface DiscordState { kind: "idle" | "ok" | "simple" | "refused" | "none" | "denied" | ""; detail: string }
+
 export interface StudioPrefs { discord: boolean; hasKey: boolean; uploadGroup: number; backup: BackupSettings }
 export interface Uploaded { assetId: string; kind: string; name: string }
 export interface RojoState { found: boolean; running: boolean; folder: string; port: number; folders: string[] }
@@ -553,6 +570,7 @@ export const api = {
   modsSound: (slot: string) => invoke<string>("mods_sound", { slot }),
   shortcutIconSet: (png: string | null) => invoke<string | null>("shortcut_icon_set", { png }),
   shortcutIconGet: () => invoke<string | null>("shortcut_icon_get"),
+  shortcutDefaultIcon: () => invoke<string | null>("shortcut_default_icon"),
   openModsFolder: () => invoke<void>("open_mods_folder"),
   setMulti: (on: boolean) => invoke<boolean>("set_multi_instance", { on }),
   session: () => invoke<Session>("activity_state"),
@@ -565,6 +583,7 @@ export const api = {
   shotsDrag: (path: string) => invoke<boolean>("shots_drag", { path }),
   clearHistory: () => invoke<void>("activity_clear_history"),
   discordRefresh: () => invoke<void>("discord_refresh"),
+  discordState: () => invoke<DiscordState>("discord_state"),
   account: () => invoke<Account | null>("account"),
   /** The Roblox sign-in window; its title bar takes the current theme's colours (Windows 11). */
   login: () => invoke<void>("login", { frame: frameColors() }),
@@ -578,6 +597,8 @@ export const api = {
   netCheck: (measure: boolean) => invoke<NetReport>("net_check", { measure }),
   netOpenSettings: (page: "proxy" | "vpn") => invoke<void>("net_open_settings", { page }),
   friendsInGame: () => invoke<FriendInGame[]>("friends_in_game"),
+  blockedCount: () => invoke<number>("blocked_count"),
+  serverBlocked: (jobId: string) => invoke<BlockedUser[]>("server_blocked", { jobId }),
   /** A random open server, never one with friends you didn't allow; null = the game has no open servers. */
   friendsAll: () => invoke<Friend[]>("friends_all"),
   userProfile: (userId: number) => invoke<Profile>("user_profile", { userId }),
@@ -599,7 +620,7 @@ export const api = {
   overlayEditMove: (x: number, y: number, scale: number, rot: number, what?: "note") => invoke<void>("overlay_edit_move", { x, y, scale, rot, what: what ?? null }),
   overlayEdit: (on: boolean) => invoke<void>("overlay_edit", { on }),
   overlayEditCancel: () => invoke<void>("overlay_edit_cancel"),
-  overlayEditDetached: (map: Record<string, { x: number; y: number }>) => invoke<void>("overlay_edit_detached", { map }),
+  overlayEditLayout: (layout: { groups: OverlayGroup[]; hide: OverlayRow[] }) => invoke<void>("overlay_edit_layout", { layout }),
   overlayEditState: () => invoke<{ on: boolean; x: number; y: number; scale: number; rot: number } | null>("overlay_edit_state"),
   overlayFpsSetup: () => invoke<{ ready: boolean }>("overlay_fps_setup"),
   overlayFpsRemove: () => invoke<{ ready: boolean }>("overlay_fps_remove"),

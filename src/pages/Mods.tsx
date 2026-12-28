@@ -424,12 +424,19 @@ function SoundsMod({ info, m, set, pick, reload }: { info: ModsInfo | null; m: M
 /** The Roblox shortcut on the desktop: any picture, framed by the player. */
 function ShortcutMod({ icon, pick, reset }: { icon: string | null; pick: () => void; reset: () => void }) {
   const { L } = useStore();
+  // the usual Roblox icon, taken from the Roblox client, for the "default" preview
+  const [stock, setStock] = useState<string | null>(null);
+  useEffect(() => void api.shortcutDefaultIcon().then(setStock).catch(() => {}), []);
   return (
     <section className="mod" data-filedrop="shortcut">
       <div className="mod__icon"><Icon name="desktop" size={22} /></div>
       <h2 className="mod__title">{L("Иконка ярлыка Roblox", "Roblox shortcut icon")}</h2>
       <div className="scut">
-        <span className="scut__view">{icon ? <img key={icon.slice(-24)} className="pop" src={`data:image/png;base64,${icon}`} alt="" /> : <span className="muted small">{L("обычная", "default")}</span>}</span>
+        <span className="scut__view" title={icon ? undefined : L("Обычная иконка Roblox", "The usual Roblox icon")}>
+          {icon ? <img key={icon.slice(-24)} className="pop" src={`data:image/png;base64,${icon}`} alt="" />
+            : stock ? <img key="stock" className="pop" src={`data:image/png;base64,${stock}`} alt="" />
+            : <span className="muted small">{L("обычная", "default")}</span>}
+        </span>
         <div className="scut__btns">
           <button className="btn" onClick={pick}><Icon name="upload" size={15} /> {L("Своя картинка…", "Own picture…")}</button>
           {icon && <button className="btn btn--ghost" onClick={reset}>{L("Вернуть обычную", "Back to default")}</button>}

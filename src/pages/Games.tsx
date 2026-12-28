@@ -4,7 +4,7 @@ import { grab, useDragState, useDropTarget } from "../drag";
 import { toggleSelect, useSelection } from "../selection";
 import { addedGames, addGame, folders, merge, pinnedAt, pinToHome, removeAdded, removeFromFolder, unpin } from "../library";
 import { FolderCard } from "./Folders";
-import { api, gameUrl, hopServer, playRandom, serverLink, type FavGame, type FriendInGame, type GameInfo, type HistoryEntry, type SearchHit, type Server, type ServerAge, type ServerPlace, type Settings } from "../api";
+import { api, gameUrl, hopServer, playRandom, serverLink, type FavGame, type BlockedUser, type FriendInGame, type GameInfo, type HistoryEntry, type SearchHit, type Server, type ServerAge, type ServerPlace, type Settings } from "../api";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { watchInDiscord, unwatchInDiscord, useWatched, isWatchedGame } from "./DiscordHooks";
 import { Icon } from "../components/Icon";
@@ -126,13 +126,21 @@ export function useGameMenu() {
   ];
 }
 
+// the last list per account: a page opened again shows it at once instead of popping it in later
+let friendsSeen: { uid: number; list: FriendInGame[] } | null = null;
+
 export function useFriends() {
   const { account } = useStore();
-  const [friends, setFriends] = useState<FriendInGame[]>([]);
+  const [friends, setFriends] = useState<FriendInGame[]>(() => (account && friendsSeen?.uid === account.id ? friendsSeen.list : []));
   useEffect(() => {
     if (!account) return setFriends([]);
     let alive = true;
-    const load = () => void api.friendsInGame().then((f) => alive && setFriends(f)).catch(() => {});
+    const uid = account.id;
+    const load = () =>
+      void api.friendsInGame().then((f) => {
+        friendsSeen = { uid, list: f };
+        if (alive) setFriends(f);
+      }).catch(() => {});
     load();
     // nobody looks at a hidden window: friends are asked for again when it's shown
     const timer = setInterval(() => { if (!document.hidden) load(); }, 60000);
@@ -147,9 +155,59 @@ export function useFriends() {
   return friends;
 }
 
+// where friends' servers are: asked once per server, two at a time (Roblox's join API is gentle-only)
+const friendPlaces = new Map<string, ServerPlace | null>();
+const placeWaiters = new Map<string, Array<(p: ServerPlace | null) => void>>();
+const placeQueue: Array<[number, string]> = [];
+let placeRunning = 0;
+function pumpPlaces() {
+  while (placeRunning < 2 && placeQueue.length) {
+    const [placeId, job] = placeQueue.shift()!;
+    placeRunning++;
+    api.serverPlace(placeId, job).then((p) => p, () => null).then((p) => {
+      friendPlaces.set(job, p);
+      for (const w of placeWaiters.get(job) ?? []) w(p);
+      placeWaiters.delete(job);
+      placeRunning--;
+      pumpPlaces();
+    });
+  }
+}
+/** The city and ping of a friend's server (null: unknown, undefined: still asking). */
+export function useFriendPlace(f: FriendInGame): ServerPlace | null | undefined {
+  const job = f.placeId > 0 ? f.jobId : "";
+  const [p, setP] = useState<ServerPlace | null | undefined>(() => (job ? friendPlaces.get(job) : null));
+  useEffect(() => {
+    if (!job) return setP(null);
+    if (friendPlaces.has(job)) return setP(friendPlaces.get(job));
+    setP(undefined);
+    let alive = true;
+    const waiters = placeWaiters.get(job);
+    const done = (x: ServerPlace | null) => alive && setP(x);
+    if (waiters) waiters.push(done);
+    else {
+      placeWaiters.set(job, [done]);
+      placeQueue.push([f.placeId, job]);
+      pumpPlaces();
+    }
+    return () => { alive = false; };
+  }, [job, f.placeId]);
+  return p;
+}
+/** A friend's server place if it was already looked up (the quick search shows it). */
+export function knownPlace(job: string): ServerPlace | null | undefined {
+  return friendPlaces.get(job);
+}
+/** "🇩🇪 Frankfurt · 45 ms" for a friend's server. */
+export function placeLine(p: ServerPlace, ru: boolean): string {
+  const ping = p.ping > 0 ? ` · ${p.measured ? "" : "~"}${p.ping} ${ru ? "мс" : "ms"}` : "";
+  return `${p.country} ${p.city}${ping}`;
+}
+
 export function FriendCard({ f, i = 0 }: { f: FriendInGame; i?: number }) {
-  const { L, fail, settings, update, openMenu, openPeople } = useStore();
+  const { L, lang, fail, settings, update, openMenu, openPeople } = useStore();
   const canJoin = f.placeId > 0 && !!f.jobId;
+  const where = useFriendPlace(f);
   // random picks skip friends' servers; marked friends are the exception
   const allowed = !!settings?.joinFriends?.includes(f.id);
   const name = f.displayName || f.name;
@@ -172,6 +230,13 @@ export function FriendCard({ f, i = 0 }: { f: FriendInGame; i?: number }) {
       <div className="friend__main">
         <span className="strong ellipsis">{name}</span>
         <span className="muted small ellipsis">{f.game || L("в игре", "in a game")}</span>
+        {canJoin && (where
+          ? <span className="friend__where small">
+              <span className="cc">{where.country}</span>
+              <span className="friend__city">{where.city}</span>
+              {where.ping > 0 && <span className={`friend__ping ${pingClass(where.ping)}`}>{where.measured ? "" : "~"}{where.ping} {lang === "ru" ? "мс" : "ms"}</span>}
+            </span>
+          : where === undefined ? <span className="shimmer friend__wait" /> : null)}
       </div>
       <button className="btn" disabled={!canJoin} title={canJoin ? undefined : L("Друг скрыл, где играет", "Your friend hides where they play")}
         onClick={(e) => { e.stopPropagation(); void api.launch(serverLink(f.placeId, f.jobId)).catch(fail); }}>
@@ -279,6 +344,8 @@ export function Games() {
   const [hits, setHits] = useState<SearchHit[] | null>(null);
   const [searching, setSearching] = useState(false);
   const friends = useFriends();
+  // the friends block came in after the page opened: it unfolds instead of jumping the rest down
+  const friendsLate = useRef(friends.length === 0);
   const games = useMemo(() => recentGames(history, settings?.favorites ?? [], addedGames(settings)), [history, settings]);
   const fs = folders(settings);
   const inFolders = new Set(fs.flatMap((f) => f.games.map((g) => g.placeId)));
@@ -338,9 +405,11 @@ export function Games() {
       )}
 
       {hits === null && account && friends.length > 0 && (
-        <section>
-          <h2 className="section-title">{L("Друзья в игре", "Friends playing")}</h2>
-          <div className="friends">{friends.map((f, i) => <FriendCard key={f.id} f={f} i={i} />)}</div>
+        <section className={friendsLate.current ? "unfold" : undefined} onAnimationEnd={(e) => { if (e.target === e.currentTarget) e.currentTarget.classList.remove("unfold"); }}>
+          <div>
+            <h2 className="section-title">{L("Друзья в игре", "Friends playing")}</h2>
+            <div className="friends">{friends.map((f, i) => <FriendCard key={f.id} f={f} i={i} />)}</div>
+          </div>
         </section>
       )}
 
@@ -365,8 +434,8 @@ function uptime(iso: string, ru: boolean) {
   return `${Math.floor(h / 24)} ${ru ? "д" : "d"}`;
 }
 
-function ServerRow({ s, i, p, age, latest, onVisible, onJoin }: {
-  s: Server; i: number; p: ServerPlace | "…" | "?" | undefined; age?: ServerAge; latest: number; onVisible: () => void; onJoin: () => void;
+function ServerRow({ s, i, p, age, latest, bl, onVisible, onJoin }: {
+  s: Server; i: number; p: ServerPlace | "…" | "?" | undefined; age?: ServerAge; latest: number; bl?: BlockedUser[]; onVisible: () => void; onJoin: () => void;
 }) {
   const { L, lang, account } = useStore();
   const ref = useRef<HTMLDivElement | null>(null);
@@ -400,6 +469,11 @@ function ServerRow({ s, i, p, age, latest, onVisible, onJoin }: {
         <Icon name="wifi" size={14} /> {known && p.ping > 0 ? `${p.measured ? "" : "~"}${p.ping}` : p === "…" ? <span className="dots" /> : "—"}
       </span>
       <span className="srv__where">
+        {bl?.length ? (
+          <span className="srv__blocked" title={L(`Возможно, здесь: ${bl.map((b) => b.displayName || b.name).join(", ")} (по аватарке)`, `May be here: ${bl.map((b) => b.displayName || b.name).join(", ")} (by avatar)`)}>
+            <Icon name="close" size={11} /> {bl.length === 1 ? (bl[0].displayName || bl[0].name) : L(`${bl.length} из чёрного списка`, `${bl.length} blocked`)}
+          </span>
+        ) : null}
         {known ? (
           <><span className="cc">{p.country}</span> {p.city}{p.km > 0 && <span className="muted"> · {p.km.toLocaleString(lang === "ru" ? "ru-RU" : "en-GB")} {lang === "ru" ? "км" : "km"}</span>}</>
         ) : p === "…" ? (
@@ -489,6 +563,35 @@ function GameView({ placeId, friends, onBack }: { placeId: number; friends: Frie
   const [ages, setAges] = useState<Record<string, ServerAge>>({});
   const [hideFull, setHideFull] = useState(true);
   const [places, setPlaces] = useState<Record<string, ServerPlace | "…" | "?">>({});
+  // people from the account's block list who may be on a server (asked as rows come into view)
+  const [blockedOn, setBlockedOn] = useState(0);
+  const [blocked, setBlocked] = useState<Record<string, BlockedUser[]>>({});
+  const [hideBlocked, setHideBlocked] = useState(true);
+  useEffect(() => {
+    if (!account) return setBlockedOn(0);
+    let alive = true;
+    api.blockedCount().then((n) => alive && setBlockedOn(n)).catch(() => {});
+    return () => { alive = false; };
+  }, [account]);
+  const blAsked = useRef<Set<string>>(new Set());
+  const blQueue = useRef<string[]>([]);
+  const blRunning = useRef(0);
+  const blPump = useCallback(() => {
+    while (blRunning.current < 3 && blQueue.current.length) {
+      const id = blQueue.current.shift()!;
+      blRunning.current++;
+      api.serverBlocked(id)
+        .then((hits) => hits.length && setBlocked((b) => ({ ...b, [id]: hits })))
+        .catch(() => {})
+        .finally(() => { blRunning.current--; blPump(); });
+    }
+  }, []);
+  const checkBlocked = useCallback((id: string) => {
+    if (!blockedOn || blAsked.current.has(id)) return;
+    blAsked.current.add(id);
+    blQueue.current.push(id);
+    blPump();
+  }, [blockedOn, blPump]);
 
   // one retry, then an honest error with a button to try again
   const [infoFailed, setInfoFailed] = useState(false);
@@ -572,6 +675,9 @@ function GameView({ placeId, friends, onBack }: { placeId: number; friends: Frie
   useEffect(() => {
     queue.current = [];
     asked.current = new Set();
+    blQueue.current = [];
+    blAsked.current = new Set();
+    setBlocked({});
     setPlaces({});
     setAges({});
     if (account) void api.serversWarmup().catch(() => {});
@@ -579,14 +685,14 @@ function GameView({ placeId, friends, onBack }: { placeId: number; friends: Frie
 
   const latest = useMemo(() => Object.values(ages).reduce((m, a) => Math.max(m, a.version), 0), [ages]);
   const shown = useMemo(() => {
-    const list = hideFull ? servers.filter((s) => s.playing < s.maxPlayers) : servers;
+    const list = servers.filter((s) => (!hideFull || s.playing < s.maxPlayers) && (!hideBlocked || !blocked[s.id]));
     const metrics: Array<(s: Server) => number | null> = [];
     if (fresh) metrics.push((s) => { const a = ages[s.id]; return a ? Date.now() - Date.parse(a.firstSeen) : null; });
     if (byPing) metrics.push((s) => { const p = places[s.id]; return typeof p === "object" && p.ping > 0 ? p.ping : null; });
     if (byFps) metrics.push((s) => (s.fps > 0 ? -s.fps : null));
     if (crowd && metrics.length) metrics.push((s) => (crowd === "few" ? s.playing : -s.playing));
     return rankBy(list, metrics);
-  }, [servers, hideFull, crowd, byPing, byFps, fresh, ages, places]);
+  }, [servers, hideFull, hideBlocked, blocked, crowd, byPing, byFps, fresh, ages, places]);
 
   const togglePing = () => {
     if (!account) {
@@ -646,13 +752,19 @@ function GameView({ placeId, friends, onBack }: { placeId: number; friends: Frie
           ))}
         </div>
         <label className="check"><input type="checkbox" checked={hideFull} onChange={(e) => setHideFull(e.target.checked)} /> {L("Без полных", "Hide full")}</label>
+        {blockedOn > 0 && (
+          <label className="check" title={L("Серверы, где, возможно, есть кто-то из вашего чёрного списка Roblox (по аватарке — у одинаковых стандартных аватаров бывают совпадения)", "Servers where someone from your Roblox block list may be (by avatar — identical default avatars can match)")}>
+            <input type="checkbox" checked={hideBlocked} onChange={(e) => setHideBlocked(e.target.checked)} /> {L("Без людей из чёрного списка", "Skip servers with people I blocked")}
+          </label>
+        )}
         <span className="grow" />
         <button className="icon-btn" title={L("Обновить", "Refresh")} aria-label={L("Обновить", "Refresh")} onClick={() => void load(null)}><Icon name="refresh" size={16} /></button>
       </div>
 
       <div className="servers">
         {shown.map((s, i) => (
-          <ServerRow key={s.id} s={s} i={i} p={places[s.id]} age={ages[s.id]} latest={latest} onVisible={() => request([s.id])} onJoin={() => join(s.id)} />
+          <ServerRow key={s.id} s={s} i={i} p={places[s.id]} age={ages[s.id]} latest={latest} bl={blocked[s.id]}
+            onVisible={() => { request([s.id]); checkBlocked(s.id); }} onJoin={() => join(s.id)} />
         ))}
         {!loading && listFailed && (
           <p className="empty">

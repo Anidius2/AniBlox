@@ -18,6 +18,7 @@ export function Home() {
   const [flags, setFlags] = useState<FlagStore | null>(null);
   const [checking, setChecking] = useState(false);
   const friends = useFriends();
+  const friendsLate = useRef(friends.length === 0);
   const busy = isBusy(launch);
   const pct = launch.progress != null ? Math.round(launch.progress * 100) : null;
 
@@ -269,9 +270,11 @@ export function Home() {
       )}
 
       {friends.length > 0 && (
-        <section className="home__row mini-x">
-          <h2 className="section-title">{L("Друзья в игре", "Friends playing")}</h2>
-          <div className="friends">{friends.slice(0, 6).map((f, i) => <FriendCard key={f.id} f={f} i={i} />)}</div>
+        <section className={`home__row mini-x ${friendsLate.current ? "unfold" : ""}`} onAnimationEnd={(e) => { if (e.target === e.currentTarget) e.currentTarget.classList.remove("unfold"); }}>
+          <div className="home__rowin">
+            <h2 className="section-title">{L("Друзья в игре", "Friends playing")}</h2>
+            <div className="friends">{friends.slice(0, 6).map((f, i) => <FriendCard key={f.id} f={f} i={i} />)}</div>
+          </div>
         </section>
       )}
     </div>

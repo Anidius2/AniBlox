@@ -309,6 +309,12 @@ fn handle(app: &AppHandle, ev: Event) {
         }),
         Event::Joined => {
             let ip = app.state::<ActivityHub>().session.lock().map(|s| s.server_ip.clone()).unwrap_or_default();
+            // someone from the block list may be on this server: a pop-up says so
+            if let Ok(s) = app.state::<ActivityHub>().session.lock() {
+                if !s.private_server {
+                    crate::blocked::check_joined(app, s.place_id, s.job_id.clone());
+                }
+            }
             update(app, |s| {
                 s.status = "playing".into();
                 s.since = now();

@@ -145,8 +145,35 @@ pub struct OverlaySettings {
     pub style: String,
     /// AniBlox's pop-ups shown over the game while Roblox is open
     pub notes: OverlayNotes,
-    /// rows pulled out of the panel to their own spot on the game (id → centre, 0…1 of the window)
+    /// rows pulled out of the panel to their own spot on the game (id → centre, 0…1 of the window).
+    /// Kept only to read older settings: they become one-row `groups` (see `layout`).
     pub detached: std::collections::BTreeMap<String, DetachedPos>,
+    /// panels of rows apart from the main one, each with its own place, size, turn and look
+    pub groups: Vec<OverlayGroup>,
+    /// the main panel's own look ("" = the common `style`)
+    pub main_style: String,
+}
+
+/// A panel of rows apart from the main one. `rows` keeps rows that are turned off as well, so a
+/// row turned on again comes back to its place in it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OverlayGroup {
+    pub id: String,
+    pub rows: Vec<String>,
+    /// centre, 0…1 of the game window
+    pub x: f64,
+    pub y: f64,
+    pub scale: f64,
+    pub rot: f64,
+    /// its own look ("" = the common `style`)
+    pub style: String,
+}
+
+impl Default for OverlayGroup {
+    fn default() -> Self {
+        Self { id: String::new(), rows: Vec::new(), x: 0.5, y: 0.5, scale: 1.0, rot: 0.0, style: String::new() }
+    }
 }
 
 /// A row that sits on its own, away from the panel.
@@ -170,17 +197,86 @@ pub struct OverlayNotes {
     pub style: String,
 }
 
+/// Where the pop-ups come by default: the lower right corner (the top middle covered the setup's
+/// buttons and the game's own top bar). The window is kept inside the game, so it never spills over.
+pub const NOTE_HOME: (f64, f64) = (0.88, 0.9);
+
 impl Default for OverlayNotes {
     fn default() -> Self {
-        Self { on: true, x: 0.5, y: 0.1, scale: 1.0, style: "card".into() }
+        Self { on: true, x: NOTE_HOME.0, y: NOTE_HOME.1, scale: 1.0, style: "card".into() }
     }
 }
+
+/// The panel looks.
+pub const OVERLAY_STYLES: [&str; 6] = ["stack", "line", "plate", "chips", "mini", "big"];
 
 /// Every row the panel can show, in the default order.
 pub const OVERLAY_ROWS: [&str; 8] = ["fps", "ping", "server", "players", "region", "time", "cpu", "gpu"];
 
 impl OverlaySettings {
     /// The rows turned on, in the chosen order (unknown ids dropped, new ones added at the end).
+    /// Whether a row is turned on.
+    pub fn row_on(&self, id: &str) -> bool {
+        match id {
+            "fps" => self.fps,
+            "ping" => self.ping,
+            "server" => self.server,
+            "players" => self.players,
+            "region" => self.region,
+            "time" => self.time,
+            "cpu" => self.cpu,
+            "gpu" => self.gpu,
+            _ => false,
+        }
+    }
+
+    /// Every row id once, in the chosen order (new ids at the end).
+    fn full_order(&self) -> Vec<String> {
+        let mut all: Vec<String> = Vec::new();
+        for id in self.order.iter().map(|s| s.as_str()).chain(OVERLAY_ROWS) {
+            if OVERLAY_ROWS.contains(&id) && !all.iter().any(|a| a == id) {
+                all.push(id.to_string());
+            }
+        }
+        all
+    }
+
+    /// The main panel's rows (turned off ones too, in order) and the other panels. A row belongs to
+    /// one panel only; rows of no other panel are the main one's. Older settings' single detached
+    /// rows come as one-row panels.
+    pub fn layout(&self) -> (Vec<String>, Vec<OverlayGroup>) {
+        let mut taken: Vec<String> = Vec::new();
+        let mut groups = Vec::new();
+        for g in &self.groups {
+            if g.id.is_empty() || g.id == "main" || groups.iter().any(|o: &OverlayGroup| o.id == g.id) {
+                continue;
+            }
+            let rows: Vec<String> = g.rows.iter().filter(|r| OVERLAY_ROWS.contains(&r.as_str()) && !taken.contains(r)).cloned().collect();
+            if rows.is_empty() {
+                continue;
+            }
+            taken.extend(rows.iter().cloned());
+            let fin = |v: f64, d: f64| if v.is_finite() { v } else { d };
+            groups.push(OverlayGroup {
+                id: g.id.clone(),
+                rows,
+                x: fin(g.x, 0.5).clamp(0.0, 1.0),
+                y: fin(g.y, 0.5).clamp(0.0, 1.0),
+                scale: if g.scale.is_finite() && g.scale > 0.0 { g.scale.clamp(0.5, 3.0) } else { 1.0 },
+                rot: fin(g.rot, 0.0),
+                style: g.style.clone(),
+            });
+        }
+        for (id, p) in &self.detached {
+            if OVERLAY_ROWS.contains(&id.as_str()) && !taken.contains(id) {
+                taken.push(id.clone());
+                groups.push(OverlayGroup { id: format!("d-{id}"), rows: vec![id.clone()], x: p.x.clamp(0.0, 1.0), y: p.y.clamp(0.0, 1.0), scale: if self.scale > 0.0 { self.scale } else { 1.0 }, rot: 0.0, style: String::new() });
+            }
+        }
+        let main = self.full_order().into_iter().filter(|r| !taken.contains(r)).collect();
+        (main, groups)
+    }
+
     pub fn rows(&self) -> Vec<String> {
         let mut all: Vec<&str> = Vec::new();
         for id in self.order.iter().map(|s| s.as_str()).chain(OVERLAY_ROWS) {
@@ -226,6 +322,8 @@ impl Default for OverlaySettings {
             style: "stack".into(),
             notes: OverlayNotes::default(),
             detached: std::collections::BTreeMap::new(),
+            groups: Vec::new(),
+            main_style: String::new(),
         }
     }
 }
@@ -444,6 +542,11 @@ impl SettingsStore {
         // actions added in a newer AniBlox get their default keys
         for (action, keys) in crate::hotkeys::ACTIONS {
             s.hotkeys.entry(action.to_string()).or_insert_with(|| keys.to_string());
+        }
+        // pop-ups never moved from the old default (top middle) go to the new one
+        if s.overlay.notes.x == 0.5 && s.overlay.notes.y == 0.1 {
+            s.overlay.notes.x = NOTE_HOME.0;
+            s.overlay.notes.y = NOTE_HOME.1;
         }
         Self(Mutex::new(s))
     }
