@@ -328,6 +328,14 @@ pub fn discover_hide(universe_id: u64) -> Res<()> {
     write_json(&hidden_path(), &h)
 }
 
+/// Undo of "Not interested".
+#[tauri::command]
+pub fn discover_unhide(universe_id: u64) -> Res<()> {
+    let mut h = hidden();
+    h.remove(&universe_id);
+    write_json(&hidden_path(), &h)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

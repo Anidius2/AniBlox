@@ -283,6 +283,78 @@ fn def(id: &str) -> Res<&'static Def> {
     DEFS.iter().find(|d| d.id == id).ok_or_else(|| "Нет такого элемента".into())
 }
 
+// ── Undo: the files an action is about to change are put aside first ──
+
+fn undo_root() -> PathBuf {
+    crate::util::data_dir().join("visual-undo")
+}
+
+/// Puts aside how the items' files are now; returns the token that brings it back.
+fn snapshot(defs: &[&Def]) -> Res<String> {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let token = format!("{t}-{}", N.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    let dir = undo_root().join(&token);
+    std::fs::create_dir_all(&dir).ctx("Отмена")?;
+    let mut rels: Vec<String> = Vec::new();
+    for d in defs {
+        for rel in d.files {
+            rels.push(rel.to_string());
+            let p = made(rel);
+            if p.is_file() {
+                let to = dir.join("files").join(rel);
+                if let Some(parent) = to.parent() {
+                    std::fs::create_dir_all(parent).ctx("Отмена")?;
+                }
+                std::fs::copy(&p, to).ctx("Отмена")?;
+            }
+        }
+    }
+    crate::util::write_json(&dir.join("files.json"), &rels)?;
+    // only the last 40 steps are kept
+    if let Ok(rd) = std::fs::read_dir(undo_root()) {
+        let mut all: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+        all.sort();
+        let extra = all.len().saturating_sub(40);
+        for old in all.into_iter().take(extra) {
+            let _ = std::fs::remove_dir_all(old);
+        }
+    }
+    Ok(token)
+}
+
+/// Brings back what a token put aside; returns a token for doing it again (redo).
+#[tauri::command]
+pub fn visual_restore(store: tauri::State<'_, SettingsStore>, token: String) -> Res<String> {
+    if token.is_empty() || !token.chars().all(|c| c.is_ascii_digit() || c == '-') {
+        return Err("Нечего отменять".into());
+    }
+    let dir = undo_root().join(&token);
+    let rels: Vec<String> = crate::util::read_json(&dir.join("files.json")).ok_or("Этот шаг уже нельзя отменить")?;
+    let defs: Vec<&Def> = DEFS.iter().filter(|d| d.files.iter().any(|f| rels.iter().any(|r| r == f))).collect();
+    let back = snapshot(&defs)?;
+    for rel in &rels {
+        if !DEFS.iter().any(|d| d.files.contains(&rel.as_str())) {
+            continue;
+        }
+        let _ = std::fs::remove_file(made(rel));
+        let saved = dir.join("files").join(rel);
+        if saved.is_file() {
+            if let Some(parent) = made(rel).parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            std::fs::copy(&saved, made(rel)).ctx("Отмена")?;
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    crate::mods::refresh(&store.get());
+    Ok(back)
+}
+
+fn chosen(ids: &[String]) -> Vec<&'static Def> {
+    DEFS.iter().filter(|d| ids.is_empty() || ids.iter().any(|i| i == d.id)).collect()
+}
+
 // ── Commands ──
 
 #[derive(Serialize)]
@@ -349,19 +421,21 @@ fn recolor_def(store: &SettingsStore, d: &Def, color: [f32; 3]) -> Res<usize> {
 }
 
 /// Recolours items (ids; empty = every item of the constructor) from Roblox's own pictures.
+/// Returns the undo token.
 #[tauri::command]
-pub async fn visual_recolor(app: tauri::AppHandle, ids: Vec<String>, color: String) -> Res<usize> {
+pub async fn visual_recolor(app: tauri::AppHandle, ids: Vec<String>, color: String) -> Res<String> {
     use tauri::Manager;
     let color = rgb_of(&color)?;
     tauri::async_runtime::spawn_blocking(move || {
         let store = app.state::<SettingsStore>();
         version_dir(&store)?;
-        let mut n = 0;
-        for d in DEFS.iter().filter(|d| ids.is_empty() || ids.iter().any(|i| i == d.id)) {
-            n += recolor_def(&store, d, color)?;
+        let defs = chosen(&ids);
+        let token = snapshot(&defs)?;
+        for d in defs {
+            recolor_def(&store, d, color)?;
         }
         crate::mods::refresh(&store.get());
-        Ok(n)
+        Ok(token)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -370,7 +444,7 @@ pub async fn visual_recolor(app: tauri::AppHandle, ids: Vec<String>, color: Stri
 /// The player's pictures (PNG, base64) for an item: one, or six for the sky (in the order
 /// bk, dn, ft, lf, rt, up). Each is fitted to the original's size and format.
 #[tauri::command]
-pub async fn visual_replace(app: tauri::AppHandle, id: String, pngs: Vec<String>) -> Res<()> {
+pub async fn visual_replace(app: tauri::AppHandle, id: String, pngs: Vec<String>) -> Res<String> {
     use base64::Engine;
     use tauri::Manager;
     tauri::async_runtime::spawn_blocking(move || {
@@ -380,6 +454,7 @@ pub async fn visual_replace(app: tauri::AppHandle, id: String, pngs: Vec<String>
         if pngs.len() != targets.len() {
             return Err(if d.id == "sky" { "Для неба нужно 6 картинок — по одной на каждую сторону".to_string() } else { "Нужна одна картинка".to_string() });
         }
+        let token = snapshot(&[d])?;
         for (rel, b64) in targets.iter().zip(&pngs) {
             let bytes = base64::engine::general_purpose::STANDARD.decode(b64.trim()).map_err(|_| "Картинка повреждена")?;
             let img = image::load_from_memory(&bytes).map_err(|e| format!("Картинка: {e}"))?.to_rgba8();
@@ -387,7 +462,7 @@ pub async fn visual_replace(app: tauri::AppHandle, id: String, pngs: Vec<String>
             write_made(rel, &encode(rel, &orig, &img)?)?;
         }
         crate::mods::refresh(&store.get());
-        Ok(())
+        Ok(token)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -395,14 +470,16 @@ pub async fn visual_replace(app: tauri::AppHandle, id: String, pngs: Vec<String>
 
 /// Back to Roblox's own (ids; empty = everything in the constructor).
 #[tauri::command]
-pub fn visual_reset(store: tauri::State<'_, SettingsStore>, ids: Vec<String>) -> Res<()> {
-    for d in DEFS.iter().filter(|d| ids.is_empty() || ids.iter().any(|i| i == d.id)) {
+pub fn visual_reset(store: tauri::State<'_, SettingsStore>, ids: Vec<String>) -> Res<String> {
+    let defs = chosen(&ids);
+    let token = snapshot(&defs)?;
+    for d in defs {
         for rel in d.files {
             let _ = std::fs::remove_file(made(rel));
         }
     }
     crate::mods::refresh(&store.get());
-    Ok(())
+    Ok(token)
 }
 
 /// Which face a sky picture is, by its file name ("sky_bk.png", "Back.jpg"…).

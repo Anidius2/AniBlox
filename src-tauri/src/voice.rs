@@ -26,6 +26,10 @@ const ENGINE_URL: &str = "https://aniblox.pages.dev/voice/";
 /// (file, SHA-256): AVX2 for most PCs, the plain build for older processors
 const ENGINE_AVX2: (&str, &str) = ("whisper-avx2.exe", "ce9495c1712b20ebe39ca99714a63235fd1e0ea163d40e061fa0dab4c4039b52");
 const ENGINE_SSE: (&str, &str) = ("whisper-sse.exe", "b7bc08802965f918a36370c66af236457e2506573a0ff98bef8df1dff507ec12");
+/// ARM PCs, native (no x64 emulation): with the dot-product instructions (Snapdragon 850 and
+/// newer — every PC that runs Windows 11 on ARM), and a plain one for older chips
+const ENGINE_ARM_DOT: (&str, &str) = ("whisper-arm64-dot.exe", "b4cf51caa2a31e424f95d09c3368486e97604825ed7a955280cb3725a79b53e3");
+const ENGINE_ARM: (&str, &str) = ("whisper-arm64-base.exe", "2028ead3d972827d623e2abf1b5d3520b7513a8f94f6f20be73fa10c9cbfef4b");
 
 /// the longest a key may be held
 const MAX_HOLD: Duration = Duration::from_secs(10);
@@ -49,13 +53,28 @@ fn avx2() -> bool {
     false
 }
 
-fn engine() -> (&'static str, &'static str) {
-    if avx2() { ENGINE_AVX2 } else { ENGINE_SSE }
+fn dotprod() -> bool {
+    #[cfg(target_arch = "aarch64")]
+    {
+        std::arch::is_aarch64_feature_detected!("dotprod")
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    false
 }
 
-/// The recogniser is built for x64 Windows only (ARM PCs: not yet).
+fn engine() -> (&'static str, &'static str) {
+    if cfg!(target_arch = "aarch64") {
+        if dotprod() { ENGINE_ARM_DOT } else { ENGINE_ARM }
+    } else if avx2() {
+        ENGINE_AVX2
+    } else {
+        ENGINE_SSE
+    }
+}
+
+/// Built for Windows on x64 and on ARM64.
 fn supported() -> bool {
-    cfg!(all(windows, target_arch = "x86_64")) && !engine().1.is_empty()
+    cfg!(all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))) && !engine().1.is_empty()
 }
 
 fn sha256_file(p: &std::path::Path) -> Option<String> {
@@ -115,7 +134,7 @@ pub fn voice_status() -> VoiceStatus {
 #[tauri::command]
 pub async fn voice_install(app: AppHandle) -> Res<VoiceStatus> {
     if !supported() {
-        return Err("Голосовой помощник пока работает только на обычных (x64) ПК с Windows".into());
+        return Err("Голосовой помощник работает только в Windows".into());
     }
     {
         let mut p = PROGRESS.lock().map_err(|_| "lock")?;

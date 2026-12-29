@@ -1018,6 +1018,21 @@ pub fn start(app: &AppHandle) {
                 }
             }
 
+            // a phone shows the numbers (second screen): the panel leaves the game's screen,
+            // the numbers keep being measured for the phone; it comes back when the phone stops
+            if editing.is_none() && crate::second::watching() {
+                if let (Ok(mut l), Ok(v)) = (LATEST.lock(), serde_json::to_value(&data)) {
+                    *l = Some((Instant::now(), v));
+                }
+                if let Some(w) = app.get_webview_window(LABEL) {
+                    if w.is_visible().unwrap_or(false) {
+                        let _ = app.emit_to(LABEL, "overlay:bye", ());
+                        tokio::time::sleep(Duration::from_millis(300)).await;
+                        let _ = w.hide();
+                    }
+                }
+                continue;
+            }
             let Some(w) = ensure_window(&app) else { continue };
             if editing.is_none() {
                 place(&w, area, &s);

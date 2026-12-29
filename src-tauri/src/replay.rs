@@ -180,6 +180,66 @@ fn sampler(app: AppHandle, id: u64) {
     }
 }
 
+/// The session going on right now, for the second screen: games so far, the last ~10 minutes
+/// of FPS and ping, averages and what happened.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Live {
+    pub start: u64,
+    /// finished stays plus the one going on: (name, icon, seconds)
+    pub games: Vec<(String, String, u64)>,
+    /// the last 120 samples
+    pub recent: Vec<Sample>,
+    pub fps_avg: Option<u32>,
+    /// the worst 5 % of the session
+    pub fps_low: Option<u32>,
+    pub ping_avg: Option<u32>,
+    pub ping_max: Option<u32>,
+    pub drops: u32,
+    pub rejoins: u32,
+    pub crashes: u32,
+    /// the last few events: (seconds from start, kind)
+    pub events: Vec<(u32, String)>,
+}
+
+pub fn live(current: Option<&Session>) -> Option<Live> {
+    let run = CURRENT.lock().ok()?.clone()?;
+    let mut games: Vec<(String, String, u64)> = Vec::new();
+    let mut add = |name: &str, icon: &str, secs: u64| {
+        if let Some(g) = games.iter_mut().find(|g| g.0 == name) {
+            g.2 += secs;
+        } else {
+            games.push((name.to_string(), icon.to_string(), secs));
+        }
+    };
+    for s in &run.segments {
+        add(&s.name, &s.icon, s.end.saturating_sub(s.start));
+    }
+    if let Some(s) = current.filter(|s| s.status == "playing" && s.since > 0) {
+        let g = s.game.clone().unwrap_or_default();
+        add(&g.name, &g.icon, now().saturating_sub(s.since));
+    }
+    let fps: Vec<u16> = run.samples.iter().filter_map(|s| s.fps).collect();
+    let low = (!fps.is_empty()).then(|| {
+        let mut f = fps.clone();
+        f.sort_unstable();
+        f[f.len() / 20] as u32
+    });
+    Some(Live {
+        start: run.id,
+        games,
+        recent: run.samples.iter().rev().take(120).rev().copied().collect(),
+        fps_avg: avg(fps.iter().copied()),
+        fps_low: low,
+        ping_avg: avg(run.samples.iter().filter_map(|s| s.ping)),
+        ping_max: run.samples.iter().filter_map(|s| s.ping).max().map(u32::from),
+        drops: run.marks.iter().filter(|m| m.kind == "disconnect").count() as u32,
+        rejoins: run.marks.iter().filter(|m| m.kind == "rejoin").count() as u32,
+        crashes: run.marks.iter().filter(|m| m.kind == "crash").count() as u32,
+        events: run.marks.iter().rev().take(4).map(|m| (m.t, m.kind.clone())).collect(),
+    })
+}
+
 /// A session in the list: what was played and how it went, without the samples.
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -224,7 +284,24 @@ pub fn replay_get(id: u64) -> Res<Run> {
     all().into_iter().find(|r| r.id == id).ok_or_else(|| "Сессия не найдена".to_string())
 }
 
+/// Clears the list; the old one is kept aside for undo until the next clear.
 #[tauri::command]
 pub fn replay_clear() -> Res<()> {
+    let _ = std::fs::copy(path(), data_dir().join("sessions-cleared.json"));
     write_json(&path(), &Vec::<Run>::new())
+}
+
+/// Undo of "Clear": the cleared sessions come back (with any played since, newest first).
+#[tauri::command]
+pub fn replay_unclear() -> Res<()> {
+    let old: Vec<Run> = read_json(&data_dir().join("sessions-cleared.json")).ok_or("Нечего возвращать")?;
+    let mut list = all();
+    for r in old {
+        if !list.iter().any(|x| x.id == r.id) {
+            list.push(r);
+        }
+    }
+    list.sort_by(|a, b| b.id.cmp(&a.id));
+    list.truncate(KEEP);
+    write_json(&path(), &list)
 }

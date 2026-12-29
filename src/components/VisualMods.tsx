@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, type ModSettings, type VisualItem } from "../api";
 import { useStore } from "../store";
@@ -33,8 +33,12 @@ function jump(sel: string) {
  * Mods → Constructor: the loading screen, the sky and the effects — each recoloured, replaced
  * with your own picture or set back; plus "recolour everything" (menu icons included).
  */
-export function VisualMods({ m, set }: { m: ModSettings; set: (p: Partial<ModSettings>) => void }) {
-  const { L, fail, toast, confirm } = useStore();
+export function VisualMods({ m }: { m: ModSettings }) {
+  const { L, fail, remember, update } = useStore();
+  // the latest picks, for undo steps that run later
+  const mods = useRef(m);
+  mods.current = m;
+  const setTheme = (theme: ModSettings["theme"]) => void update({ mods: { ...mods.current, theme } }, { silent: true });
   const [items, setItems] = useState<VisualItem[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [cat, setCat] = useState<Cat>("all");
@@ -44,21 +48,26 @@ export function VisualMods({ m, set }: { m: ModSettings; set: (p: Partial<ModSet
   const load = useCallback(() => void api.visualItems().then((v) => { setItems(v); setErr(null); }).catch((e) => setErr(String(e))), []);
   useEffect(load, [load]);
 
-  const run = async (key: string, f: () => Promise<unknown>, done?: string) => {
+  /** Runs a change that returns an undo token; puts it on the undo list (toast + Ctrl+Z / Ctrl+Y). */
+  const run = async (key: string, f: () => Promise<string>, label: string, after?: { undo: () => void; redo: () => void }) => {
     setBusy(key);
     try {
-      await f();
+      let token = await f();
       load();
-      if (done) toast(done, "ok");
+      const flip = async () => {
+        token = await api.visualRestore(token);
+        load();
+      };
+      remember(`${label} · ${L("применится при запуске Roblox", "applies on the next launch")}`, async () => { await flip(); after?.undo(); }, async () => { await flip(); after?.redo(); });
     } catch (e) {
       fail(e);
     } finally {
       setBusy(null);
     }
   };
-  const later = L("Применится при следующем запуске Roblox", "Applies on the next Roblox launch");
+  const nameOf = (id: string) => items?.find((i) => i.id === id)?.name ?? "";
 
-  const recolor = (id: string, color: string) => void run(id, () => api.visualRecolor([id], color.replace("#", "")), later);
+  const recolor = (id: string, color: string) => void run(id, () => api.visualRecolor([id], color.replace("#", "")), L(`«${nameOf(id)}» перекрашено`, `"${nameOf(id)}" recoloured`));
 
   const replace = async (it: VisualItem) => {
     const files = await open({ multiple: it.faces > 1, filters: [{ name: L("Картинка", "Picture"), extensions: IMAGES }] });
@@ -78,20 +87,22 @@ export function VisualMods({ m, set }: { m: ModSettings; set: (p: Partial<ModSet
           list.forEach((f, i) => { ordered[faces[i] as number] = f; });
         }
       }
-      await api.visualReplace(it.id, await Promise.all(ordered.map(pngOf)));
-    }, later);
+      return api.visualReplace(it.id, await Promise.all(ordered.map(pngOf)));
+    }, L(`«${it.name}»: своя картинка`, `"${it.name}": own picture`));
   };
 
-  const recolorAll = () => void run("all", async () => {
-    await api.visualRecolor([], all.replace("#", ""));
-    // the menu icons: the colour theme in one colour
-    set({ theme: { ...m.theme, on: true, colors: [all.replace("#", "").toUpperCase()] } });
-  }, L("Всё перекрашено — применится при следующем запуске Roblox", "Everything recoloured — applies on the next Roblox launch"));
-
-  const resetAll = async () => {
-    if (!(await confirm(L("Вернуть экран загрузки, небо и эффекты как в Roblox?", "Set the loading screen, sky and effects back to Roblox's own?")))) return;
-    void run("reset", () => api.visualReset([]), later);
+  const recolorAll = () => {
+    const before = m.theme;
+    const after = { ...m.theme, on: true, colors: [all.replace("#", "").toUpperCase()] };
+    void run("all", async () => {
+      const t = await api.visualRecolor([], all.replace("#", ""));
+      // the menu icons: the colour theme in one colour (its own undo step would split the action in two)
+      setTheme(after);
+      return t;
+    }, L("Всё перекрашено", "Everything recoloured"), { undo: () => setTheme(before), redo: () => setTheme(after) });
   };
+
+  const resetAll = () => void run("reset", () => api.visualReset([]), L("Конструктор: всё как в Roblox", "Constructor: all back to Roblox's own"));
 
   const cats: Array<[Cat, string]> = [["all", L("Всё", "All")], ["loading", L("Экран загрузки", "Loading screen")], ["sky", L("Небо", "Sky")], ["effects", L("Эффекты", "Effects")]];
   const shown = (items ?? []).filter((i) => cat === "all" || i.cat === cat);
@@ -105,7 +116,7 @@ export function VisualMods({ m, set }: { m: ModSettings; set: (p: Partial<ModSet
         <div className="row vmod__all">
           <ColorPick className="vmod__swatch" title={L("Цвет для всего", "Colour for everything")} value={all} onChange={setAll}><span style={{ background: all }} /></ColorPick>
           <button className="btn" disabled={!!busy || !items} onClick={recolorAll}><Icon name="drop" size={15} /> {busy === "all" ? L("Перекрашиваю…", "Recolouring…") : L("Перекрасить всё разом", "Recolour everything")}</button>
-          {changed > 0 && <button className="btn btn--ghost" disabled={!!busy} onClick={() => void resetAll()}>{L("Вернуть всё", "Reset all")}</button>}
+          {changed > 0 && <button className="btn btn--ghost" disabled={!!busy} onClick={resetAll}>{L("Вернуть всё", "Reset all")}</button>}
         </div>
       </div>
       <div className="vmod__cats">
@@ -121,15 +132,15 @@ export function VisualMods({ m, set }: { m: ModSettings; set: (p: Partial<ModSet
       {err ? <p className="muted small">{err}</p> : !items ? (
         <div className="vmod__grid">{Array.from({ length: 6 }, (_, i) => <span key={i} className="shimmer vmod__ph" />)}</div>
       ) : (
-        <div className="vmod__grid">
+        <div className="vmod__grid" key={cat}>
           {shown.map((it, i) => (
             <div key={it.id} className={`vitem ${it.changed ? "vitem--changed" : ""} ${busy === it.id ? "vitem--busy" : ""}`} style={{ ["--i" as string]: i }}>
-              <div className="vitem__view">{it.preview ? <img src={`data:image/png;base64,${it.preview}`} alt="" /> : null}{it.changed && <span className="vitem__badge">{L("своё", "custom")}</span>}</div>
+              <div className="vitem__view">{it.preview ? <img key={it.preview.length + it.preview.slice(-24)} className="vitem__img" src={`data:image/png;base64,${it.preview}`} alt="" /> : null}{it.changed && <span className="vitem__badge">{L("своё", "custom")}</span>}</div>
               <span className="vitem__name strong small">{it.name}</span>
               <div className="vitem__acts">
                 <ColorPick className="btn btn--ghost btn--icon" title={L("Перекрасить", "Recolour")} value={all} onChange={(c) => recolor(it.id, c)}><Icon name="drop" size={15} /></ColorPick>
                 <button className="btn btn--ghost btn--icon" title={it.faces > 1 ? L("Свои 6 картинок", "Your own 6 pictures") : L("Своя картинка", "Your own picture")} disabled={!!busy} onClick={() => void replace(it)}><Icon name="plus" size={15} /></button>
-                {it.changed && <button className="btn btn--ghost btn--icon" title={L("Как в Roblox", "Roblox default")} disabled={!!busy} onClick={() => void run(it.id, () => api.visualReset([it.id]), later)}><Icon name="undo" size={15} /></button>}
+                {it.changed && <button className="btn btn--ghost btn--icon" title={L("Как в Roblox", "Roblox default")} disabled={!!busy} onClick={() => void run(it.id, () => api.visualReset([it.id]), L(`«${it.name}» как в Roblox`, `"${it.name}" back to Roblox's own`))}><Icon name="undo" size={15} /></button>}
               </div>
             </div>
           ))}

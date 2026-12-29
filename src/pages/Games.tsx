@@ -343,8 +343,11 @@ export function Games() {
   }, []);
   const [hits, setHits] = useState<SearchHit[] | null>(null);
   const [searching, setSearching] = useState(false);
-  const [tab, setTab] = useState<"mine" | "discover">(() => (sessionStorage.getItem("aniblox.gamesTab") === "discover" ? "discover" : "mine"));
-  useEffect(() => sessionStorage.setItem("aniblox.gamesTab", tab), [tab]);
+  // AniBlox Mini stays as it was: no Discover there
+  const mini = !!settings?.mini;
+  const [tabPick, setTab] = useState<"mine" | "discover">(() => (sessionStorage.getItem("aniblox.gamesTab") === "discover" ? "discover" : "mine"));
+  const tab = mini ? "mine" : tabPick;
+  useEffect(() => sessionStorage.setItem("aniblox.gamesTab", tabPick), [tabPick]);
   const friends = useFriends();
   // the friends block came in after the page opened: it unfolds instead of jumping the rest down
   const friendsLate = useRef(friends.length === 0);
@@ -381,10 +384,10 @@ export function Games() {
       <div className="headline headline--row">
         <div className="headline__left">
         <h1>{L("Игры", "Games")}</h1>
-        <div className="seg">
+        {!mini && <div className="seg">
           <button className={`seg__btn ${tab === "mine" ? "seg__btn--on" : ""}`} onClick={() => setTab("mine")}>{L("Мои", "Mine")}</button>
           <button className={`seg__btn ${tab === "discover" ? "seg__btn--on" : ""}`} onClick={() => setTab("discover")}><Icon name="star" size={13} /> {L("Обзор", "Discover")}</button>
-        </div>
+        </div>}
         </div>
         <form className="search" onSubmit={(e) => { e.preventDefault(); open(); }}>
           <Icon name="search" size={16} />
@@ -554,7 +557,7 @@ let discoverCache: Discovery | null = null;
 
 /** Games → Discover: suggestions from your history, hidden gems, and every chart with filters. */
 function Discover() {
-  const { L, lang, fail, toast } = useStore();
+  const { L, lang, fail, remember } = useStore();
   const [d, setD] = useState<Discovery | null>(discoverCache);
   const [err, setErr] = useState<string | null>(null);
   const [genre, setGenre] = useState<string>("");
@@ -569,14 +572,23 @@ function Discover() {
   useEffect(() => load(), [load]);
   const g = (s: string) => (lang === "ru" ? GENRE_RU[s] ?? s : s);
   const hide = (id: number) => {
-    void api.discoverHide(id).catch(fail);
-    setD((cur) => {
-      if (!cur) return cur;
-      const next = { ...cur, forYou: cur.forYou.filter((x) => x.universeId !== id), gems: cur.gems.filter((x) => x.universeId !== id), all: cur.all.filter((x) => x.universeId !== id) };
-      discoverCache = next;
-      return next;
-    });
-    toast(L("Больше не будет предлагаться", "Won't be suggested again"), "ok");
+    const was = d;
+    const name = [...(d?.forYou ?? []), ...(d?.gems ?? []), ...(d?.all ?? [])].find((x) => x.universeId === id)?.name ?? "";
+    const drop = () => {
+      void api.discoverHide(id).catch(fail);
+      setD((cur) => {
+        if (!cur) return cur;
+        const next = { ...cur, forYou: cur.forYou.filter((x) => x.universeId !== id), gems: cur.gems.filter((x) => x.universeId !== id), all: cur.all.filter((x) => x.universeId !== id) };
+        discoverCache = next;
+        return next;
+      });
+    };
+    drop();
+    // undo puts the card back where it was
+    remember(L(`«${name}» больше не предлагается`, `"${name}" won't be suggested`), async () => {
+      await api.discoverUnhide(id);
+      if (was) { discoverCache = was; setD(was); }
+    }, drop);
   };
   if (err) return <section><p className="empty">{err} <button className="linkbtn" onClick={() => load(true)}>{L("Повторить", "Retry")}</button></p></section>;
   if (!d) return <section><div className="loading"><span /><span /><span /></div></section>;
@@ -625,7 +637,7 @@ function Discover() {
           </div>
         </div>
         {list.length === 0 ? <p className="empty">{L("Под эти фильтры ничего нет", "Nothing matches these filters")}</p> : (
-          <div className="ggrid">{list.slice(0, more).map((x, i) => <PickCard key={x.universeId} g={asPick(x)} i={i % 24} onHide={() => hide(x.universeId)} />)}</div>
+          <div className="ggrid" key={`${genre}|${sort}|${minOnline}`}>{list.slice(0, more).map((x, i) => <PickCard key={x.universeId} g={asPick(x)} i={i % 24} onHide={() => hide(x.universeId)} />)}</div>
         )}
         {list.length > more && <button className="btn btn--ghost hist__more" onClick={() => setMore((n) => n + 48)}>{L(`Показать ещё (${list.length - more})`, `Show more (${list.length - more})`)}</button>}
       </section>

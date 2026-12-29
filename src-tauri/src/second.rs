@@ -190,6 +190,8 @@ struct Snapshot {
     /// the overlay rows that are on, every panel's together, in order
     rows: Vec<String>,
     d: Option<serde_json::Value>,
+    /// the session going on (since Roblox started): live statistics
+    live: Option<crate::replay::Live>,
 }
 
 fn snapshot(app: &AppHandle) -> Snapshot {
@@ -215,7 +217,13 @@ fn snapshot(app: &AppHandle) -> Snapshot {
         overlay_on: o.on,
         rows,
         d: crate::overlay::latest(),
+        live: crate::replay::live(Some(&s)),
     }
+}
+
+/// A phone is looking at the numbers right now (it asks every second).
+pub fn watching() -> bool {
+    now().saturating_sub(SEEN.load(Ordering::Relaxed)) < 4
 }
 
 #[derive(Serialize)]
@@ -242,7 +250,7 @@ pub fn second_screen_info(store: tauri::State<'_, SettingsStore>) -> SecondInfo 
     if on && error.is_none() && lan_ip().is_none() {
         error = Some("ПК не в домашней сети (нет адреса вида 192.168.x.x) — телефону не к чему подключиться".into());
     }
-    SecondInfo { on, url, error, watching: now().saturating_sub(SEEN.load(Ordering::Relaxed)) < 4 }
+    SecondInfo { on, url, error, watching: watching() }
 }
 
 /// A new key: every phone that had the old link loses it.

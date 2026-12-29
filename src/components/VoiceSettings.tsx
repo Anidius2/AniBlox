@@ -63,7 +63,7 @@ export function VoiceSettings() {
           <span className="strong">{L("Голосовой помощник", "Voice assistant")}</span>
           <span className="muted small">{st.supported
             ? L(`Зажмите ${key}, скажите команду и отпустите. Речь распознаётся на этом ПК (Whisper), без интернета и без отправки голоса.`, `Hold ${key}, say a command and let go. Speech is recognised on this PC (Whisper), offline, and your voice isn't sent anywhere.`)
-            : L("Пока работает только на обычных (x64) ПК с Windows.", "Works only on regular (x64) Windows PCs for now.")}</span>
+            : L("Работает только в Windows.", "Works only on Windows.")}</span>
         </div>
         <Toggle on={on} label="voice" onChange={(v) => void (st.supported && !busy && turn(v))} />
       </div>

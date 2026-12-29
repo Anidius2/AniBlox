@@ -51,6 +51,9 @@ export function SessionRow({ b, open, onToggle, i }: { b: ReplayBrief; open: boo
   const ru = lang === "ru";
   const games = gamesOf(b.segments);
   const start = b.id;
+  // stays rendered once opened, so closing folds it away instead of cutting it off
+  const [seen, setSeen] = useState(open);
+  useEffect(() => { if (open) setSeen(true); }, [open]);
   return (
     <div className={`srun ${open ? "srun--open" : ""}`} style={{ ["--i" as string]: i }}>
       <button className="srun__head" onClick={onToggle} aria-expanded={open}>
@@ -69,7 +72,7 @@ export function SessionRow({ b, open, onToggle, i }: { b: ReplayBrief; open: boo
         </div>
         <span className="srun__chev"><Icon name="chev" size={16} /></span>
       </button>
-      {open && <div className="srun__body"><SessionDetail id={b.id} /></div>}
+      <div className={`srun__fold ${open ? "srun__fold--open" : ""}`}><div className="srun__inner">{seen && <div className="srun__body"><SessionDetail id={b.id} /></div>}</div></div>
     </div>
   );
 }
@@ -186,8 +189,10 @@ function Chart({ run }: { run: ReplayRun }) {
           <rect key={k} x={x(s.start - run.id)} y={0} width={Math.max(1, x(s.end - run.id) - x(s.start - run.id))} height={H}
             className={`schart__band ${k % 2 ? "schart__band--b" : ""}`} />
         ))}
-        <path d={pingPath} className="schart__ping" vectorEffect="non-scaling-stroke" />
-        <path d={fpsPath} className="schart__fps" vectorEffect="non-scaling-stroke" />
+        <g className="schart__draw">
+          <path d={pingPath} className="schart__ping" vectorEffect="non-scaling-stroke" />
+          <path d={fpsPath} className="schart__fps" vectorEffect="non-scaling-stroke" />
+        </g>
         {run.marks.map((m, k) => <line key={k} x1={x(m.t)} x2={x(m.t)} y1={0} y2={H} className={`schart__mark schart__mark--${m.kind}`} vectorEffect="non-scaling-stroke" />)}
         {hover != null && <line x1={x(hover)} x2={x(hover)} y1={0} y2={H} className="schart__cursor" vectorEffect="non-scaling-stroke" />}
       </svg>
@@ -247,7 +252,8 @@ export function SessionSummary() {
   const { L, settings, update } = useStore();
   const [id, setId] = useState<number | null>(null);
   useEffect(() => {
-    const off = listen<number>("replay:show", (e) => setId(e.payload));
+    // AniBlox Mini stays as it was: the summary doesn't pop up there (sessions are still kept)
+    const off = listen<number>("replay:show", (e) => { if (!document.documentElement.classList.contains("is-mini")) setId(e.payload); });
     return () => void off.then((f) => f());
   }, []);
   return (
@@ -266,7 +272,7 @@ export function SessionSummary() {
 
 /** The Activity page's tile: the last 5 sessions, or all of them. */
 export function Sessions() {
-  const { L, fail, confirm } = useStore();
+  const { L, fail, remember } = useStore();
   const [list, setList] = useState<ReplayBrief[]>([]);
   const [all, setAll] = useState(false);
   const [open, setOpen] = useState<number | null>(null);
@@ -283,9 +289,12 @@ export function Sessions() {
       <div className="tile__head">
         <h2 className="tile__title"><Icon name="activity" size={17} /> {L("Сессии", "Sessions")} <span className="muted">· {list.length}</span></h2>
         <button className="linkbtn" onClick={async () => {
-          if (!(await confirm(L("Удалить все отчёты о сессиях?", "Delete all session reports?")))) return;
-          await api.replayClear().catch(fail);
-          setList([]);
+          const was = list;
+          const clear = async () => { await api.replayClear(); setList([]); };
+          try {
+            await clear();
+            remember(L(`Сессии очищены (${was.length})`, `Sessions cleared (${was.length})`), async () => { await api.replayUnclear(); setList(await api.replayList()); }, clear);
+          } catch (e) { fail(e); }
         }}>{L("Очистить", "Clear")}</button>
       </div>
       <div className="sruns">

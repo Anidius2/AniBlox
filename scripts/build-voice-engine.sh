@@ -28,3 +28,28 @@ mkdir -p ../voice-out
 x86_64-w64-mingw32-strip -o ../voice-out/whisper-avx2.exe w-avx2/bin/whisper-cli.exe
 x86_64-w64-mingw32-strip -o ../voice-out/whisper-sse.exe w-sse/bin/whisper-cli.exe
 cd ../voice-out && sha256sum *.exe
+
+# ── Windows on ARM (native ARM64, no x64 emulation) ──
+# Needs llvm-mingw (https://github.com/mstorsjo/llvm-mingw, e.g. 20261215 ucrt) in $LLVM_MINGW.
+# Output: whisper-arm64-dot.exe (ARMv8.2 + dot product: Snapdragon 850 and newer) and
+#         whisper-arm64-base.exe (plain ARMv8 for older chips).
+if [ -n "${LLVM_MINGW:-}" ]; then
+  cd ../whisper
+  cat > arm.cmake <<T
+set(CMAKE_SYSTEM_NAME Windows)
+set(CMAKE_SYSTEM_PROCESSOR ARM64)
+set(CMAKE_C_COMPILER $LLVM_MINGW/bin/aarch64-w64-mingw32-clang)
+set(CMAKE_CXX_COMPILER $LLVM_MINGW/bin/aarch64-w64-mingw32-clang++)
+set(CMAKE_RC_COMPILER $LLVM_MINGW/bin/aarch64-w64-mingw32-windres)
+set(CMAKE_FIND_ROOT_PATH $LLVM_MINGW/aarch64-w64-mingw32)
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+T
+  arm="-DCMAKE_TOOLCHAIN_FILE=arm.cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DCMAKE_EXE_LINKER_FLAGS=-static"
+  cmake -B a-dot $arm -DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16 && cmake --build a-dot -j --target whisper-cli
+  cmake -B a-base $arm -DGGML_CPU_ARM_ARCH=armv8-a && cmake --build a-base -j --target whisper-cli
+  "$LLVM_MINGW/bin/llvm-strip" -o ../voice-out/whisper-arm64-dot.exe a-dot/bin/whisper-cli.exe
+  "$LLVM_MINGW/bin/llvm-strip" -o ../voice-out/whisper-arm64-base.exe a-base/bin/whisper-cli.exe
+  cd ../voice-out && sha256sum whisper-arm64-*.exe
+fi

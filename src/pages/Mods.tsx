@@ -158,7 +158,7 @@ export function Mods() {
       <ModSetsBar reload={load} />
 
       <div className="mgrid">
-        <VisualMods m={m} set={set} />
+        {!settings.mini && <VisualMods m={m} />}
 
         <ThemeMod m={m} set={set} />
 
