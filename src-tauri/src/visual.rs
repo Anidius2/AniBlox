@@ -1,5 +1,7 @@
-//! Visual mod constructor: the loading screen, the sky and the effects (fire, smoke, sparkles,
-//! explosions, force field), each recoloured or replaced with the player's own picture.
+//! Visual mod constructor: the sky and the effects (fire, smoke, sparkles, explosions, force
+//! field), each recoloured or replaced with the player's own picture. Only files the player's
+//! engine itself names are offered (checked in RobloxPlayerBeta.exe, Dec 2026); the old loading
+//! screen pictures (content/textures/loading) aren't used by today's Roblox and were taken out.
 //!
 //! Made files live in Assets\visual\<path in the version folder> (so mod sets carry them) and
 //! are laid over Roblox by mods.rs like any other mod. They are built from this Roblox
@@ -28,14 +30,6 @@ struct Def {
 }
 
 const DEFS: &[Def] = &[
-    Def { id: "tilt", cat: "loading", ru: "Значок загрузки", en: "Loading badge", files: &["content/textures/loading/robloxTilt.png"], recolor: &["content/textures/loading/robloxTilt.png"], replace: "content/textures/loading/robloxTilt.png" },
-    Def { id: "tiltred", cat: "loading", ru: "Значок загрузки (второй)", en: "Loading badge (second)", files: &["content/textures/loading/robloxTiltRed.png"], recolor: &["content/textures/loading/robloxTiltRed.png"], replace: "content/textures/loading/robloxTiltRed.png" },
-    Def { id: "circle", cat: "loading", ru: "Кольцо загрузки", en: "Loading ring", files: &["content/textures/loading/loadingCircle.png"], recolor: &["content/textures/loading/loadingCircle.png"], replace: "content/textures/loading/loadingCircle.png" },
-    Def { id: "logo", cat: "loading", ru: "Логотип Roblox", en: "Roblox logo", files: &["content/textures/loading/robloxlogo.png"], recolor: &["content/textures/loading/robloxlogo.png"], replace: "content/textures/loading/robloxlogo.png" },
-    Def { id: "bglight", cat: "loading", ru: "Фон (светлый)", en: "Background (light)", files: &["content/textures/loading/loadingTexture.png"], recolor: &["content/textures/loading/loadingTexture.png"], replace: "content/textures/loading/loadingTexture.png" },
-    Def { id: "bgdark", cat: "loading", ru: "Фон (тёмный)", en: "Background (dark)", files: &["content/textures/loading/darkLoadingTexture.png"], recolor: &["content/textures/loading/darkLoadingTexture.png"], replace: "content/textures/loading/darkLoadingTexture.png" },
-    Def { id: "vignette", cat: "loading", ru: "Затемнение краёв", en: "Edge shade", files: &["content/textures/loading/loadingvignette.png"], recolor: &["content/textures/loading/loadingvignette.png"], replace: "content/textures/loading/loadingvignette.png" },
-    Def { id: "cancel", cat: "loading", ru: "Крестик отмены", en: "Cancel cross", files: &["content/textures/loading/cancelButton.png"], recolor: &["content/textures/loading/cancelButton.png"], replace: "content/textures/loading/cancelButton.png" },
     Def {
         id: "sky",
         cat: "sky",
@@ -387,6 +381,8 @@ pub async fn visual_items(app: tauri::AppHandle) -> Res<Vec<VisualItem>> {
         let store = app.state::<SettingsStore>();
         let ru = store.get().is_ru();
         version_dir(&store)?;
+        // pictures made for the old loading screen (no longer offered) go away
+        let _ = std::fs::remove_dir_all(dir().join("content/textures/loading"));
         let mut out = Vec::new();
         for d in DEFS {
             let changed = d.files.iter().any(|f| made(f).is_file());

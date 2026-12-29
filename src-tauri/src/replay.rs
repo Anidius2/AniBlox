@@ -134,6 +134,23 @@ pub fn end(app: &AppHandle) {
     if run.segments.is_empty() {
         return;
     }
+    // a stay too short for the game's name to have loaded (a minute in a game): look it up now
+    for seg in run.segments.iter_mut().filter(|s| s.name.is_empty() || s.icon.is_empty()) {
+        if let Ok(g) = tauri::async_runtime::block_on(crate::games::game_info(seg.place_id)) {
+            if seg.name.is_empty() {
+                seg.name = g.name;
+            }
+            if seg.icon.is_empty() {
+                seg.icon = g.icon;
+            }
+            if seg.universe_id == 0 {
+                seg.universe_id = g.universe_id;
+            }
+            if seg.root_place_id == 0 {
+                seg.root_place_id = g.root_place_id;
+            }
+        }
+    }
     let mut list = all();
     list.retain(|r| r.id != run.id);
     list.insert(0, run.clone());
@@ -144,7 +161,15 @@ pub fn end(app: &AppHandle) {
         if let Some(w) = app.get_webview_window("main") {
             let _ = w.unminimize();
             let _ = w.show();
+            // Windows doesn't let a background app take the front by itself: "on top" for a
+            // moment puts the window over everything, then it behaves like any other window
+            let _ = w.set_always_on_top(true);
             let _ = w.set_focus();
+            let w2 = w.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(700));
+                let _ = w2.set_always_on_top(false);
+            });
         }
         let _ = app.emit("replay:show", run.id);
     }
@@ -153,7 +178,9 @@ pub fn end(app: &AppHandle) {
 /// Every few seconds while Roblox runs and a game is being played: FPS (from the FPS helper, if
 /// it's set up) and the ping to the server.
 fn sampler(app: AppHandle, id: u64) {
-    let mut last_ip = String::new();
+    // servers often don't answer pings: after 3 silent tries the ping is worked out from the
+    // distance (once per server), the same way the overlay does it
+    let (mut ip_now, mut misses, mut rough): (String, u32, Option<u16>) = (String::new(), 0, None);
     loop {
         std::thread::sleep(Duration::from_secs(STEP));
         // this session ended (a new one has its own sampler)
@@ -162,12 +189,39 @@ fn sampler(app: AppHandle, id: u64) {
         if s.status != "playing" {
             continue;
         }
-        let fps = crate::overlay::fps_now().map(|f| f.min(u16::MAX as u32) as u16);
-        let ping = if s.server_ip.is_empty() {
+        // the overlay's own numbers when it's measuring anyway
+        let shown = crate::overlay::latest();
+        let shown_ping = shown.as_ref().and_then(|v| v["ping"].as_u64()).map(|p| p.min(u16::MAX as u64) as u16);
+        let fps = shown
+            .as_ref()
+            .and_then(|v| v["fps"].as_u64())
+            .map(|f| f as u32)
+            .or_else(crate::overlay::fps_now)
+            .map(|f| f.min(u16::MAX as u32) as u16);
+        let ping = if shown_ping.is_some() {
+            shown_ping
+        } else if s.server_ip.is_empty() {
             None
         } else {
-            last_ip.clone_from(&s.server_ip);
-            crate::servers::icmp_ping(&last_ip).map(|p| p.min(u16::MAX as u32) as u16)
+            if s.server_ip != ip_now {
+                ip_now.clone_from(&s.server_ip);
+                misses = 0;
+                rough = None;
+            }
+            match crate::servers::icmp_ping(&ip_now) {
+                Some(ms) => {
+                    misses = 0;
+                    Some(ms.min(u16::MAX as u32) as u16)
+                }
+                None => {
+                    misses += 1;
+                    if misses >= 3 && rough.is_none() {
+                        let ip = ip_now.clone();
+                        rough = tauri::async_runtime::block_on(crate::servers::rough_ping(&ip)).map(|ms| ms.min(u16::MAX as u32) as u16);
+                    }
+                    rough
+                }
+            }
         };
         let t = now().saturating_sub(start) as u32;
         with(|r| {
@@ -274,9 +328,37 @@ fn brief(r: &Run) -> RunBrief {
     }
 }
 
+/// Sessions saved before names were looked up at the end ("Place 123…"): fixed once, saved back.
+async fn repair(list: &mut [Run]) -> bool {
+    let mut found: std::collections::HashMap<u64, Option<crate::games::GameInfo>> = std::collections::HashMap::new();
+    let mut changed = false;
+    for run in list.iter_mut() {
+        for seg in run.segments.iter_mut().filter(|s| s.name.is_empty() && s.place_id > 0) {
+            if !found.contains_key(&seg.place_id) {
+                found.insert(seg.place_id, crate::games::game_info(seg.place_id).await.ok());
+            }
+            if let Some(Some(g)) = found.get(&seg.place_id) {
+                seg.name = g.name.clone();
+                if seg.icon.is_empty() {
+                    seg.icon = g.icon.clone();
+                }
+                if seg.universe_id == 0 {
+                    seg.universe_id = g.universe_id;
+                }
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
 #[tauri::command]
-pub fn replay_list() -> Vec<RunBrief> {
-    all().iter().map(brief).collect()
+pub async fn replay_list() -> Vec<RunBrief> {
+    let mut list = all();
+    if repair(&mut list).await {
+        let _ = write_json(&path(), &list);
+    }
+    list.iter().map(brief).collect()
 }
 
 #[tauri::command]

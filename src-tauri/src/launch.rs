@@ -30,7 +30,14 @@ pub struct LaunchHub {
     state: Mutex<LaunchState>,
     busy: AtomicBool,
     watching: AtomicBool,
+    /// "Cancel" was pressed: the launch stops at the next step
+    cancel: AtomicBool,
+    /// the Roblox this launch started, while its game window isn't up yet (0: none)
+    pid: std::sync::atomic::AtomicU32,
 }
+
+/// What a cancelled launch ends with (not shown as an error).
+const CANCELLED: &str = "cancelled";
 
 impl LaunchHub {
     pub fn snapshot(&self) -> LaunchState {
@@ -79,6 +86,8 @@ pub fn start(app: &AppHandle, link: Option<String>, splash: bool) {
         return;
     }
     let from_link = link.is_some();
+    hub.cancel.store(false, Ordering::SeqCst);
+    hub.pid.store(0, Ordering::SeqCst);
     hub.update(app, |s| *s = LaunchState { phase: "check".into(), from_link, ..Default::default() });
     if splash {
         ui::open_splash(app, false);
@@ -97,6 +106,17 @@ pub fn start(app: &AppHandle, link: Option<String>, splash: bool) {
                 tokio::time::sleep(Duration::from_millis(900)).await;
                 ui::close(&app, "splash");
                 watch(&app, launched_at);
+            }
+            Err(e) if e == CANCELLED => {
+                crate::util::log("launch: cancelled");
+                hub.update(&app, |s| {
+                    *s = LaunchState { phase: "cancelled".into(), ..Default::default() };
+                });
+                ui::close(&app, "splash");
+                if let Some(w) = app.get_webview_window("main") {
+                    ui::rest(&w, false);
+                    let _ = w.show();
+                }
             }
             Err(e) => {
                 hub.update(&app, |s| {
@@ -153,7 +173,13 @@ async fn run(app: &AppHandle, link: Option<String>) -> Res<()> {
             s.progress = p;
         })
     };
-    let dir = deploy::ensure(&settings, false, &report).await?;
+    // a download can take minutes: "Cancel" stops it right away (the half-downloaded package is
+    // fetched again next time; an install only counts once it's complete)
+    let dir = tokio::select! {
+        d = deploy::ensure(&settings, false, &report) => d?,
+        _ = cancelled(app) => return Err(CANCELLED.into()),
+    };
+    stop_if_cancelled(app)?;
 
     report("flags", None);
     fflags::apply(&dir, universe)?;
@@ -175,6 +201,7 @@ async fn run(app: &AppHandle, link: Option<String>) -> Res<()> {
                 crate::notify::info(app, e);
             }
         }
+        stop_if_cancelled(app)?;
         report("mods", None);
         let guid = deploy::installed().version_guid;
         crate::mods::apply(&dir, &guid, &settings.mods)?;
@@ -192,8 +219,10 @@ async fn run(app: &AppHandle, link: Option<String>) -> Res<()> {
         crate::avatar::dress_for(place).await;
     }
 
+    stop_if_cancelled(app)?;
     report("start", None);
     let link = as_account(link).await;
+    stop_if_cancelled(app)?;
     let exe = dir.join(deploy::EXE);
     let mut cmd = std::process::Command::new(&exe);
     match &link {
@@ -203,6 +232,7 @@ async fn run(app: &AppHandle, link: Option<String>) -> Res<()> {
     cmd.current_dir(&dir);
     // the handle is dropped right away: Hyperion trips on handles held for long
     let pid = spawn_detached(cmd)?;
+    hub.pid.store(pid, Ordering::SeqCst);
     procs::allow_foreground(pid);
     // Roblox opens its game window only after loading (sound can start before); when it was
     // started from the tray, a pop-up or a hotkey, Windows would put that window behind the
@@ -239,15 +269,46 @@ async fn run(app: &AppHandle, link: Option<String>) -> Res<()> {
     // moment of sound with nothing to see
     while started.elapsed() < Duration::from_secs(90) {
         tokio::time::sleep(Duration::from_millis(250)).await;
+        if hub.cancel.load(Ordering::SeqCst) {
+            // the Roblox this launch started is closed (its window isn't up yet)
+            let _ = tokio::task::spawn_blocking(move || procs::end(pid)).await;
+            return Err(CANCELLED.into());
+        }
         // the game window is up, or the process handed the link to an already open Roblox and left
         if procs::has_game_window(pid) {
+            hub.pid.store(0, Ordering::SeqCst);
             return Ok(());
         }
         if !procs::roblox_pids().contains(&pid) {
+            hub.pid.store(0, Ordering::SeqCst);
             return Ok(());
         }
     }
+    hub.pid.store(0, Ordering::SeqCst);
     Ok(())
+}
+
+fn stop_if_cancelled(app: &AppHandle) -> Res<()> {
+    if app.state::<LaunchHub>().cancel.load(Ordering::SeqCst) {
+        return Err(CANCELLED.into());
+    }
+    Ok(())
+}
+
+/// Resolves when "Cancel" is pressed.
+async fn cancelled(app: &AppHandle) {
+    while !app.state::<LaunchHub>().cancel.load(Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_millis(120)).await;
+    }
+}
+
+/// "Cancel" in the loading window or the launcher: the launch stops; a Roblox it already
+/// started is closed if its game window isn't up yet (a game already on screen is left alone).
+#[tauri::command]
+pub fn launch_cancel(hub: tauri::State<'_, LaunchHub>) {
+    if hub.busy.load(Ordering::SeqCst) {
+        hub.cancel.store(true, Ordering::SeqCst);
+    }
 }
 
 /// Starts Roblox outside AniBlox's job object, so closing or restarting AniBlox (or its

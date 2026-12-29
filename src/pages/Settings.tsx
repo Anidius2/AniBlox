@@ -8,11 +8,10 @@ import { DiscordHooks } from "./DiscordHooks";
 import { Hotkeys, NetCheck, Notifications, Pictures, RobloxExtras, RobloxGraphics, ThemeEditor, Toggle, Updates } from "./SettingsParts";
 import { SiteProfile } from "../components/SiteProfile";
 import { OverlaySettingsTile } from "../components/OverlaySettings";
-import { VoiceSettings } from "../components/VoiceSettings";
 import { SecondScreen } from "../components/SecondScreen";
 import { ImportRow } from "../components/ImportAsk";
 
-export type SettingsTab = "look" | "profile" | "overlay" | "voice" | "graphics" | "roblox" | "notify" | "discord" | "keys" | "cache" | "net" | "updates" | "about";
+export type SettingsTab = "look" | "profile" | "overlay" | "graphics" | "roblox" | "notify" | "discord" | "keys" | "cache" | "net" | "updates" | "about";
 let pendingTab: SettingsTab | null = null;
 /** Opens a section of the settings (the page may not be open yet: it picks it up when it mounts). */
 export function openSettingsTab(tab: SettingsTab) {
@@ -154,7 +153,7 @@ export function SettingsPage() {
     <div className="page">
       <div className="headline"><h1>{t("set.title")}</h1></div>
       <nav className="subtabs" ref={nav}>
-        {([["look", t("set.look")], ["profile", L("Профиль", "Profile")], ["overlay", L("Оверлей", "Overlay")], ["voice", L("Голос", "Voice")], ["graphics", L("Графика", "Graphics")], ["roblox", t("set.roblox")], ["notify", L("Уведомления", "Notifications")], ["discord", "Discord"], ["keys", L("Клавиши", "Hotkeys")], ["cache", t("set.cache")], ["net", L("Сеть", "Network")], ["updates", L("Обновления", "Updates")], ["about", t("set.about")]] as const).map(([id, label]) => (
+        {([["look", t("set.look")], ["profile", L("Профиль", "Profile")], ["overlay", L("Оверлей", "Overlay")], ["graphics", L("Графика", "Graphics")], ["roblox", t("set.roblox")], ["notify", L("Уведомления", "Notifications")], ["discord", "Discord"], ["keys", L("Клавиши", "Hotkeys")], ["cache", t("set.cache")], ["net", L("Сеть", "Network")], ["updates", L("Обновления", "Updates")], ["about", t("set.about")]] as const).map(([id, label]) => (
           <button key={id} className={`subtab ${tab === id ? "subtab--on" : ""}`} onClick={(e) => { setTab(id); e.currentTarget.scrollIntoView({ inline: "nearest", block: "nearest", behavior: "smooth" }); }}>{label}</button>
         ))}
         <span className="subtabs__ink" style={{ transform: `translateX(${ink.left}px)`, width: ink.width }} />
@@ -243,7 +242,6 @@ export function SettingsPage() {
 
       {tab === "profile" && <SiteProfile />}
       {tab === "overlay" && <><OverlaySettingsTile /><SecondScreen /></>}
-      {tab === "voice" && <VoiceSettings />}
       {tab === "notify" && <Notifications />}
       {tab === "discord" && <DiscordHooks />}
       {tab === "keys" && <Hotkeys />}

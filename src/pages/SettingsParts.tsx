@@ -274,7 +274,6 @@ const HOTKEYS: Array<[string, string, string]> = [
   ["kill", "Закрыть Roblox", "Close Roblox"],
   ["studio", "Открыть последний проект в Studio", "Open the last project in Studio"],
   ["overlay", "Двигать оверлей в игре", "Move the overlay in the game"],
-  ["voice", "Голосовой помощник (держать, пока говорите)", "Voice assistant (hold while speaking)"],
 ];
 
 /** "Ctrl+Alt+R" from a key press; null while only modifiers are held. */

@@ -149,7 +149,7 @@ export function Home() {
 
           {busy && (
             <div className="pad__progress">
-              <div className="pad__progress-text"><span>{phaseText(t, launch)}</span></div>
+              <div className="pad__progress-text"><span>{phaseText(t, launch)}</span><button className="linkbtn pad__cancel" onClick={() => void api.launchCancel()}>{L("Отменить", "Cancel")}</button></div>
               <div className={`bar ${pct == null ? "bar--busy" : ""}`}><div className="bar__fill" style={{ width: `${pct ?? 35}%` }} /></div>
             </div>
           )}

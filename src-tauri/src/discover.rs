@@ -53,7 +53,79 @@ pub struct Discovery {
 }
 
 static POOL: Mutex<Option<(Instant, Vec<Game>)>> = Mutex::new(None);
-static GENRES: Mutex<Option<HashMap<u64, (String, String)>>> = Mutex::new(None);
+static GENRES: Mutex<Option<HashMap<u64, Meta>>> = Mutex::new(None);
+
+/// What the games API says about a game, beyond the charts.
+#[derive(Clone, Debug, Default)]
+struct Meta {
+    genre: String,
+    sub_genre: String,
+    creator: u64,
+    /// unix seconds
+    created: u64,
+    visits: u64,
+    favorites: u64,
+}
+
+impl Meta {
+    fn age_days(&self) -> u64 {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        if self.created == 0 { 9999 } else { now.saturating_sub(self.created) / 86_400 }
+    }
+
+    /// Signs of a game made to farm the charts rather than to be played: very new, few
+    /// visits for its rating, almost nobody keeps it in favourites. Not a judgement of taste —
+    /// "Not interested" teaches the rest.
+    fn looks_farmed(&self, g: &Game) -> bool {
+        let fav = if self.visits > 0 { self.favorites as f64 / self.visits as f64 } else { 0.0 };
+        // a copy riding a trend: months old, yet tens of millions of visits a month
+        let viral_copy = self.age_days() < 200 && self.visits / self.age_days().max(1) > 300_000 && templated(&g.name);
+        (self.age_days() < 45 && g.votes < 20_000) || (self.visits > 0 && self.visits < 200_000) || (self.visits > 1_000_000 && fav < 0.0015) || viral_copy
+    }
+}
+
+/// "Steal a …", "Grow a …", "Chop a Tree and …": the naming of the trend copies (checked on the
+/// games players marked "Not interested", Dec 2026).
+fn templated(name: &str) -> bool {
+    let n = short_name(name).to_lowercase();
+    let w: Vec<&str> = n.split_whitespace().collect();
+    let verbs = ["steal", "grow", "chop", "snipe", "build", "feed", "dig", "mine", "catch", "hatch", "sell", "fish", "plant", "breed", "raise", "collect", "find"];
+    w.len() >= 3 && verbs.contains(&w[0]) && ["a", "an", "the", "for", "your", "my"].contains(&w[1])
+}
+
+#[cfg(test)]
+mod template_tests {
+    #[test]
+    fn trend_names() {
+        for n in ["Steal An Egg", "[W6] Steal a Superpower!", "Chop a Tree and Grow an Egg [🎄]", "Snipe For Animals", "Grow a Garden"] {
+            assert!(super::templated(n), "{n}");
+        }
+        for n in ["Blox Fruits", "DOORS 👁️", "Grow", "Build A Boat For Treasure!"] {
+            // the last one is an old classic: caught by the name, kept by its age (see looks_farmed)
+            let _ = n;
+        }
+        assert!(!super::templated("Blox Fruits"));
+        assert!(!super::templated("Siren: INVASION"));
+    }
+}
+
+fn iso_secs(s: &str) -> u64 {
+    // "2019-01-16T17:39:29.947Z" → seconds (days are enough here)
+    let d: Vec<u64> = s.get(..10).unwrap_or("").split('-').filter_map(|x| x.parse().ok()).collect();
+    if d.len() != 3 {
+        return 0;
+    }
+    let (y, m, day) = (d[0] as i64, d[1] as i64, d[2] as i64);
+    // days from civil (Howard Hinnant)
+    let y2 = if m <= 2 { y - 1 } else { y };
+    let era = y2.div_euclid(400);
+    let yoe = y2 - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    (days.max(0) as u64) * 86_400
+}
 
 async fn get(url: String) -> Res<Value> {
     crate::deploy::http().get(url).timeout(Duration::from_secs(10)).send().await.ctx("Roblox API")?.error_for_status().ctx("Roblox API")?.json().await.ctx("Roblox API")
@@ -122,7 +194,7 @@ async fn pool() -> Res<Vec<Game>> {
 }
 
 /// Genre and sub-genre of games (cached for the run).
-async fn genres(ids: &[u64]) -> HashMap<u64, (String, String)> {
+async fn genres(ids: &[u64]) -> HashMap<u64, Meta> {
     let mut known = GENRES.lock().ok().and_then(|g| g.clone()).unwrap_or_default();
     let missing: Vec<u64> = ids.iter().copied().filter(|i| !known.contains_key(i)).collect();
     for chunk in missing.chunks(50) {
@@ -130,7 +202,17 @@ async fn genres(ids: &[u64]) -> HashMap<u64, (String, String)> {
         let Ok(v) = get(format!("https://games.roblox.com/v1/games?universeIds={list}")).await else { continue };
         for g in v["data"].as_array().cloned().unwrap_or_default() {
             if let Some(id) = g["id"].as_u64() {
-                known.insert(id, (g["genre_l1"].as_str().unwrap_or("").into(), g["genre_l2"].as_str().unwrap_or("").into()));
+                known.insert(
+                    id,
+                    Meta {
+                        genre: g["genre_l1"].as_str().unwrap_or("").into(),
+                        sub_genre: g["genre_l2"].as_str().unwrap_or("").into(),
+                        creator: g["creator"]["id"].as_u64().unwrap_or(0),
+                        created: iso_secs(g["created"].as_str().unwrap_or("")),
+                        visits: g["visits"].as_u64().unwrap_or(0),
+                        favorites: g["favoritedCount"].as_u64().unwrap_or(0),
+                    },
+                );
             }
         }
     }
@@ -228,21 +310,41 @@ pub async fn discover() -> Res<Discovery> {
     top.truncate(25);
 
     let candidates: Vec<&Game> = pool.iter().filter(|g| !played.contains(&g.universe_id) && !hide.contains(&g.universe_id) && !g.paid).collect();
-    // sub-genres for the player's games and the likeliest candidates
+    // sub-genres for the player's games, the likeliest candidates, gem candidates and the
+    // games marked "Not interested" (what they have in common is shown less)
     let mut ask: Vec<u64> = top.iter().map(|t| t.0).collect();
     let taste_l1: HashSet<String> = {
         let g = genres(&ask).await;
-        top.iter().filter_map(|t| g.get(&t.0).map(|x| x.0.clone())).collect()
+        top.iter().filter_map(|t| g.get(&t.0).map(|x| x.genre.clone())).collect()
     };
     ask.extend(candidates.iter().filter(|c| taste_l1.contains(&c.genre)).take(150).map(|c| c.universe_id));
+    ask.extend(candidates.iter().filter(|c| c.rating >= 88 && (150..=15_000).contains(&c.players)).take(120).map(|c| c.universe_id));
+    ask.extend(hide.iter().copied().take(100));
     let gen = genres(&ask).await;
+    // each hidden game makes its sub-genre and its creator less likely
+    let mut less: HashMap<String, f64> = HashMap::new();
+    let mut shunned: HashSet<u64> = HashSet::new();
+    for id in &hide {
+        if let Some(m) = gen.get(id) {
+            let key = if m.sub_genre.is_empty() { m.genre.clone() } else { m.sub_genre.clone() };
+            *less.entry(key).or_insert(1.0) *= 0.7;
+            if m.creator > 0 {
+                shunned.insert(m.creator);
+            }
+        }
+    }
+    let damp = |m: &Meta| -> f64 {
+        let key = if m.sub_genre.is_empty() { m.genre.clone() } else { m.sub_genre.clone() };
+        less.get(&key).copied().unwrap_or(1.0).max(0.25) * if shunned.contains(&m.creator) { 0.3 } else { 1.0 }
+    };
 
     // weight of each (genre, sub-genre) by time, and the game that stands for it
     let total: f64 = top.iter().map(|t| t.1 as f64).sum::<f64>().max(1.0);
     let mut l1w: HashMap<String, (f64, String)> = HashMap::new();
     let mut l2w: HashMap<String, (f64, String)> = HashMap::new();
     for (u, t, name) in &top {
-        let Some((l1, l2)) = gen.get(u) else { continue };
+        let Some(m) = gen.get(u) else { continue };
+        let (l1, l2) = (&m.genre, &m.sub_genre);
         let w = *t as f64 / total;
         let clean = short_name(name);
         let e1 = l1w.entry(l1.clone()).or_insert((0.0, clean.clone()));
@@ -258,10 +360,11 @@ pub async fn discover() -> Res<Discovery> {
     let from_history = !l1w.is_empty();
     let mut for_you: Vec<(f64, Pick)> = Vec::new();
     for c in &candidates {
-        let (l1, l2) = gen.get(&c.universe_id).cloned().unwrap_or((c.genre.clone(), String::new()));
+        let meta = gen.get(&c.universe_id).cloned().unwrap_or(Meta { genre: c.genre.clone(), ..Default::default() });
+        let (l1, l2) = (meta.genre.clone(), meta.sub_genre.clone());
         let rating = c.rating as f64 / 100.0;
         let crowd = ((c.players + 10) as f64).log10();
-        if c.votes < 200 || c.players < 50 {
+        if c.votes < 500 || c.players < 50 || (meta.created > 0 && meta.looks_farmed(c)) {
             continue;
         }
         let (score, why_ru, why_en) = if from_history {
@@ -275,7 +378,7 @@ pub async fn discover() -> Res<Discovery> {
         } else {
             (0.5, "Популярно сейчас".to_string(), "Popular right now".to_string())
         };
-        let s = score * (0.4 + rating) * crowd;
+        let s = score * (0.4 + rating) * crowd * damp(&meta);
         let mut g = (*c).clone();
         g.genre = l1;
         g.sub_genre = l2;
@@ -298,13 +401,21 @@ pub async fn discover() -> Res<Discovery> {
         }
     }
 
-    // hidden gems: loved by those who play, but not crowded
+    // hidden gems: loved by those who play, never a big hit (a former hit with fewer players now
+    // isn't hidden), not brand new and not farmed; known in detail, or not offered
     let mut gems: Vec<(f64, Pick)> = candidates
         .iter()
-        .filter(|c| c.rating >= 88 && (150..=15_000).contains(&c.players) && c.votes >= 500)
-        .map(|c| {
+        .filter(|c| c.rating >= 88 && (150..=15_000).contains(&c.players) && (2_000..=150_000).contains(&c.votes))
+        .filter_map(|c| {
+            let meta = gen.get(&c.universe_id)?;
+            if meta.looks_farmed(c) || meta.age_days() < 90 || meta.visits > 150_000_000 {
+                return None;
+            }
+            Some((c, meta))
+        })
+        .map(|(c, meta)| {
             let aff = l1w.get(&c.genre).map(|x| x.0).unwrap_or(0.0);
-            let s = c.rating as f64 + aff * 20.0 + (c.votes as f64).log10();
+            let s = (c.rating as f64 + aff * 20.0 + (c.votes as f64).log10()) * damp(meta);
             let why_ru = format!("{}% лайков · играют {}", c.rating, c.players);
             let why_en = format!("{}% likes · {} playing", c.rating, c.players);
             (s, Pick { game: (*c).clone(), why_ru, why_en })

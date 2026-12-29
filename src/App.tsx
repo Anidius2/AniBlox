@@ -308,6 +308,7 @@ function StatusBar() {
         <span className="status__launch">
           <span>{phaseText(t, launch)}</span>
           <span className="minibar"><i style={{ width: `${pct ?? 100}%` }} className={pct == null ? "minibar--busy" : ""} /></span>
+          <button className="status__cancel" title={L("Отменить запуск", "Cancel the launch")} aria-label={L("Отменить запуск", "Cancel the launch")} onClick={() => void api.launchCancel()}>×</button>
         </span>
       )}
       {appUpdate && appUpdate.url && (

@@ -81,22 +81,26 @@ fn looks_like_vpn(name: &str, desc: &str, if_type: u32) -> bool {
 mod imp {
     use windows::Win32::Foundation::ERROR_BUFFER_OVERFLOW;
     use windows::Win32::NetworkManagement::IpHelper::{
-        GetAdaptersAddresses, GetBestInterface, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST,
-        IP_ADAPTER_ADDRESSES_LH,
+        GetAdaptersAddresses, GetBestInterface, GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER,
+        GAA_FLAG_SKIP_MULTICAST, IP_ADAPTER_ADDRESSES_LH,
     };
     use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
-    use windows::Win32::Networking::WinSock::AF_UNSPEC;
+    use windows::Win32::Networking::WinSock::{AF_INET, AF_UNSPEC, SOCKADDR_IN};
 
     pub struct Adapter {
         pub index: u32,
         pub name: String,
         pub desc: String,
         pub if_type: u32,
+        /// its IPv4 addresses
+        pub v4: Vec<[u8; 4]>,
+        /// it has a default gateway (a router behind it)
+        pub gateway: bool,
     }
 
     /// Adapters that are up.
     pub fn adapters() -> Vec<Adapter> {
-        let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+        let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER | GAA_FLAG_INCLUDE_GATEWAYS;
         let mut size: u32 = 16 * 1024;
         for _ in 0..3 {
             let mut buf = vec![0u8; size as usize];
@@ -113,11 +117,24 @@ mod imp {
             while !p.is_null() {
                 let a = unsafe { &*p };
                 if a.OperStatus == IfOperStatusUp {
+                    let mut v4 = Vec::new();
+                    let mut u = a.FirstUnicastAddress;
+                    while !u.is_null() {
+                        let ua = unsafe { &*u };
+                        let sa = ua.Address.lpSockaddr;
+                        if !sa.is_null() && unsafe { (*sa).sa_family } == AF_INET {
+                            let sin = unsafe { &*(sa as *const SOCKADDR_IN) };
+                            v4.push(unsafe { sin.sin_addr.S_un.S_addr }.to_ne_bytes());
+                        }
+                        u = ua.Next;
+                    }
                     out.push(Adapter {
                         index: unsafe { a.Anonymous1.Anonymous.IfIndex },
                         name: unsafe { a.FriendlyName.to_string() }.unwrap_or_default(),
                         desc: unsafe { a.Description.to_string() }.unwrap_or_default(),
                         if_type: a.IfType,
+                        v4,
+                        gateway: !a.FirstGatewayAddress.is_null(),
                     });
                 }
                 p = a.Next;
@@ -155,6 +172,8 @@ mod imp {
         pub name: String,
         pub desc: String,
         pub if_type: u32,
+        pub v4: Vec<[u8; 4]>,
+        pub gateway: bool,
     }
     pub fn adapters() -> Vec<Adapter> {
         Vec::new()
@@ -165,6 +184,52 @@ mod imp {
     pub fn proxy() -> Option<String> {
         None
     }
+}
+
+/// One address of this PC in a home network that a phone could open.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HomeAddr {
+    pub ip: String,
+    /// the adapter's name as Windows shows it ("Ethernet", "Беспроводная сеть")
+    pub adapter: String,
+    /// "cable", "wifi" or "other"
+    pub kind: String,
+}
+
+/// This PC's home-network addresses, the likeliest first. VPN and tunnel adapters are left out
+/// (a phone can't reach the PC through them), and so are virtual ones without a router behind them
+/// (Hyper-V, VirtualBox, WSL). Adapters with a router come first; cable before Wi-Fi.
+pub fn home_addresses() -> Vec<HomeAddr> {
+    let mut list: Vec<(u8, HomeAddr)> = Vec::new();
+    for a in imp::adapters() {
+        if looks_like_vpn(&a.name, &a.desc, a.if_type) || a.if_type == 24 {
+            continue; // 24 = loopback
+        }
+        let text = format!("{} {}", a.name, a.desc).to_lowercase();
+        let virt = ["hyper-v", "vethernet", "vmware", "virtualbox", "wsl", "npcap", "host-only"].iter().any(|w| text.contains(w));
+        if virt && !a.gateway {
+            continue;
+        }
+        let kind = match a.if_type {
+            6 => "cable",
+            71 => "wifi",
+            _ => "other",
+        };
+        for ip in &a.v4 {
+            let v = std::net::Ipv4Addr::from(*ip);
+            if !v.is_private() {
+                continue;
+            }
+            let rank = (if a.gateway { 0 } else { 4 }) + (if virt { 2 } else { 0 }) + (if kind == "other" { 1 } else { 0 });
+            let item = HomeAddr { ip: v.to_string(), adapter: a.name.clone(), kind: kind.into() };
+            if !list.iter().any(|(_, h)| h.ip == item.ip) {
+                list.push((rank, item));
+            }
+        }
+    }
+    list.sort_by_key(|(r, h)| (*r, if h.kind == "cable" { 0 } else { 1 }));
+    list.into_iter().map(|(_, h)| h).collect()
 }
 
 /// Adapters, route and proxy: instant, no network requests.

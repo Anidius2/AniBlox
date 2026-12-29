@@ -35,10 +35,6 @@ pub struct Settings {
     pub auto_rejoin: bool,
     /// a summary of the session (games, FPS and ping, drops) opens when Roblox closes
     pub session_report: bool,
-    /// voice assistant (hold Alt+V); its files are downloaded when it's turned on
-    pub voice_assistant: bool,
-    /// the assistant answers out loud too (Windows' own voice)
-    pub voice_reply: bool,
     /// the overlay's numbers on a phone in the home network (second.rs)
     pub second_screen: bool,
     /// Roblox's process priority while it runs: "normal" (left alone), "above", "high"
@@ -364,8 +360,6 @@ impl Default for Settings {
             multi_instance: false,
             auto_rejoin: false,
             session_report: true,
-            voice_assistant: false,
-            voice_reply: true,
             second_screen: false,
             roblox_priority: "normal".into(),
             trim_memory_min: 0,

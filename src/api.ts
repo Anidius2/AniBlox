@@ -14,8 +14,6 @@ export interface Settings {
   autoRejoin: boolean;
   /** a summary opens when Roblox closes */
   sessionReport?: boolean;
-  voiceAssistant?: boolean;
-  voiceReply?: boolean;
   secondScreen?: boolean;
   robloxPriority: "normal" | "above" | "high";
   /** trim Roblox's memory every N minutes, 0 = off */
@@ -350,11 +348,16 @@ export interface Session {
   since: number;
 }
 
-export interface SecondInfo { on: boolean; url: string | null; error: string | null; watching: boolean }
+export interface MonitorInfo { name: string; x: number; y: number; w: number; h: number; primary: boolean; main: boolean; desk: boolean }
+export interface HomeAddr { ip: string; adapter: string; kind: "cable" | "wifi" | "other" }
+export interface SecondInfo {
+  on: boolean; url: string | null; error: string | null; watching: boolean;
+  mode: "internet" | "home"; canInternet: boolean; link: "off" | "connecting" | "on" | "down";
+  addresses: HomeAddr[]; ip: string | null;
+}
 export interface DiscoverGame { universeId: number; placeId: number; name: string; players: number; rating: number; votes: number; genre: string; subGenre: string; icon: string; paid: boolean; whyRu: string; whyEn: string }
 export interface Discovery { forYou: DiscoverGame[]; gems: DiscoverGame[]; all: Omit<DiscoverGame, "whyRu" | "whyEn">[]; taste: string[]; fromHistory: boolean }
-export interface VisualItem { id: string; cat: "loading" | "sky" | "effects"; name: string; changed: boolean; preview: string; faces: number }
-export interface VoiceStatus { supported: boolean; ready: boolean; progress: number | null; sizeMb: number }
+export interface VisualItem { id: string; cat: "sky" | "effects"; name: string; changed: boolean; preview: string; faces: number }
 
 export interface ReplaySegment {
   placeId: number; rootPlaceId: number; universeId: number; name: string; icon: string;
@@ -407,7 +410,7 @@ export interface GameInfo {
   icon: string;
 }
 
-export type Phase = "idle" | "check" | "download" | "extract" | "flags" | "theme" | "mods" | "start" | "done" | "error";
+export type Phase = "idle" | "check" | "download" | "extract" | "flags" | "theme" | "mods" | "start" | "done" | "error" | "cancelled";
 
 export interface LaunchState {
   phase: Phase | "";
@@ -605,16 +608,17 @@ export const api = {
   shotsRestore: (file: string) => invoke<void>("shots_restore", { file }),
   shotsDrag: (path: string) => invoke<boolean>("shots_drag", { path }),
   clearHistory: () => invoke<void>("activity_clear_history"),
+  launchCancel: () => invoke<void>("launch_cancel"),
   replayList: () => invoke<ReplayBrief[]>("replay_list"),
   replayGet: (id: number) => invoke<ReplayRun>("replay_get", { id }),
   replayClear: () => invoke<void>("replay_clear"),
   replayUnclear: () => invoke<void>("replay_unclear"),
-  voiceStatus: () => invoke<VoiceStatus>("voice_status"),
-  voiceInstall: () => invoke<VoiceStatus>("voice_install"),
-  voiceRemove: () => invoke<VoiceStatus>("voice_remove"),
-  voiceTestSpeak: () => invoke<void>("voice_test_speak"),
   secondScreenInfo: () => invoke<SecondInfo>("second_screen_info"),
   secondScreenUnlink: () => invoke<void>("second_screen_unlink"),
+  secondMonitors: () => invoke<MonitorInfo[]>("second_monitors"),
+  secondDeskOpen: (monitor?: number) => invoke<void>("second_desk_open", { monitor: monitor ?? null }),
+  secondDeskClose: () => invoke<void>("second_desk_close"),
+  secondScreenSet: (mode?: "internet" | "home", ip?: string) => invoke<void>("second_screen_set", { mode: mode ?? null, ip: ip ?? null }),
   discover: () => invoke<Discovery>("discover"),
   discoverHide: (universeId: number) => invoke<void>("discover_hide", { universeId }),
   discoverUnhide: (universeId: number) => invoke<void>("discover_unhide", { universeId }),

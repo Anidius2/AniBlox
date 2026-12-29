@@ -11,7 +11,7 @@ const demoSteps: Array<[Phase, number | null]> = [
 
 /** The loading window: shows while AniBlox updates and starts Roblox, in the chosen theme. */
 export function Splash({ demo }: { demo: boolean }) {
-  const { launch, settings, t, splashImage } = useStore();
+  const { launch, settings, t, L, splashImage } = useStore();
   const [fake, setFake] = useState<LaunchState | null>(null);
   const [demoGame, setDemoGame] = useState<GameInfo | null>(null);
 
@@ -31,6 +31,16 @@ export function Splash({ demo }: { demo: boolean }) {
   const game = demo ? demoGame : state.game;
   const style = settings?.splashStyle ?? "cover";
   const close = () => void getCurrentWindow().destroy();
+  // the cross and "Cancel" stop the launch itself, not just this window
+  const cancel = () => {
+    if (demo || err || state.phase === "done") return close();
+    void api.launchCancel().finally(close);
+  };
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") cancel(); };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  });
   const err = state.phase === "error";
   const pct = state.progress != null ? Math.round(state.progress * 100) : null;
 
@@ -40,7 +50,7 @@ export function Splash({ demo }: { demo: boolean }) {
     <div className={`splash splash--${style} ${err ? "splash--error" : ""} ${splashImage ? "splash--image" : ""}`} data-tauri-drag-region
       style={splashImage ? { backgroundImage: `url(${splashImage})` } : undefined}>
       <Blocks className="splash__blocks" />
-      <button className="splash__x" aria-label={t("splash.close")} onClick={close}>
+      <button className="splash__x" aria-label={t("splash.close")} title={L("Отменить запуск (Esc)", "Cancel the launch (Esc)")} onClick={cancel}>
         <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 1.5l9 9M10.5 1.5l-9 9" stroke="currentColor" strokeWidth="1.5" /></svg>
       </button>
 
@@ -85,6 +95,7 @@ export function Splash({ demo }: { demo: boolean }) {
         <div className="splash__bottom" data-tauri-drag-region>
           <div className="splash__status" data-tauri-drag-region>
             <span>{phaseText(t, state) || t("phase.check")}</span>
+            {state.phase !== "done" && <button className="splash__cancel" onClick={cancel}>{L("Отменить", "Cancel")}</button>}
           </div>
           <div className={`bar ${pct == null && state.phase !== "done" ? "bar--busy" : ""}`}>
             <div className="bar__fill" style={{ width: `${pct ?? (state.phase === "done" ? 100 : 35)}%` }} />

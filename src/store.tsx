@@ -508,7 +508,7 @@ export function useStore(): Store {
 }
 
 export function phaseText(t: Store["t"], l: LaunchState): string {
-  if (!l.phase || l.phase === "idle") return "";
+  if (!l.phase || l.phase === "idle" || l.phase === "cancelled") return "";
   const key = `phase.${l.phase}` as Key;
   const pct = l.progress != null && (l.phase === "download" || l.phase === "extract") ? ` ${Math.round(l.progress * 100)}%` : "";
   return t(key) + pct;

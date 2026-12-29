@@ -26,7 +26,6 @@ mod overlay;
 mod procs;
 mod protocol;
 mod replay;
-mod voice;
 mod visual;
 mod discover;
 mod second;
@@ -177,6 +176,10 @@ pub fn run() {
             shots::start(app.handle());
             studio::start(app.handle());
             hotkeys::reload(app.handle());
+            // the voice assistant was taken out: its downloaded files (up to ~190 MB) go too
+            std::thread::spawn(|| {
+                let _ = std::fs::remove_dir_all(util::data_dir().join("Voice"));
+            });
             second::start(app.handle());
             system::check_on_start(app.handle());
             patch::check_on_start(app.handle());
@@ -331,14 +334,11 @@ pub fn run() {
             net::net_open_settings,
             servers::friends_in_game,
             blocked::blocked_count,
+            launch::launch_cancel,
             replay::replay_list,
             replay::replay_get,
             replay::replay_clear,
             replay::replay_unclear,
-            voice::voice_status,
-            voice::voice_install,
-            voice::voice_remove,
-            voice::voice_test_speak,
             visual::visual_items,
             visual::visual_recolor,
             visual::visual_replace,
@@ -351,6 +351,13 @@ pub fn run() {
             discover::discover_unhide_all,
             second::second_screen_info,
             second::second_screen_unlink,
+            second::second_screen_set,
+            second::second_screen_snapshot,
+            second::second_monitors,
+            second::second_desk_open,
+            second::second_desk_close,
+            second::second_desk_fullscreen,
+            second::second_desk_unfull,
             blocked::server_blocked,
             studio::studio_status,
             studio::studio_install,

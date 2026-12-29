@@ -34,9 +34,10 @@ regex = "1"
 base64 = "0.22"
 discord-rich-presence = "1"
 aes-gcm = "0.10"
+# second screen over the internet: an end-to-end encrypted link through the AniBlox relay
+tokio-tungstenite = { version = "0.26", default-features = false, features = ["connect", "native-tls"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 minisign-verify = "0.3.2"
-# checks the voice assistant's downloaded files
-sha2 = "0.10"
 # the constructor writes effect and sky textures back as DXT (pure Rust)
 texpresso = "2"
 # the second screen's secret key

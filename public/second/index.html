@@ -1,0 +1,561 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#050505">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Второй экран AniBlox</title>
+<style>
+  /* colours come from the player's AniBlox theme (set from the data); black is the default */
+  :root {
+    --bg: #050505; --panel: #141414; --line: #262626; --text: #f2f2f2; --muted: #9a9a9a; --acc: #e8e8e8;
+    --ok: #4ade80; --warn: #fbbf24; --bad: #f43f5e;
+    --num: "Unbounded", "Manrope", system-ui, sans-serif;
+    --body: "Manrope", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --ease: cubic-bezier(.2, .8, .2, 1);
+    --pad: clamp(18px, 5vw, 40px);
+  }
+  /* theme colours glide into each other when the theme changes in AniBlox */
+  @property --bg { syntax: "<color>"; inherits: true; initial-value: #050505; }
+  @property --panel { syntax: "<color>"; inherits: true; initial-value: #141414; }
+  @property --line { syntax: "<color>"; inherits: true; initial-value: #262626; }
+  @property --text { syntax: "<color>"; inherits: true; initial-value: #f2f2f2; }
+  @property --muted { syntax: "<color>"; inherits: true; initial-value: #9a9a9a; }
+  @property --acc { syntax: "<color>"; inherits: true; initial-value: #f2f2f2; }
+  html.ready { transition: --bg .7s ease, --panel .7s ease, --line .7s ease, --text .7s ease, --muted .7s ease, --acc .7s ease; }
+  * { box-sizing: border-box; margin: 0; }
+  [hidden] { display: none !important; }
+  html { background: var(--bg); color-scheme: dark; }
+  html.light { color-scheme: light; }
+  body { min-height: 100vh; min-height: 100dvh; color: var(--text); font: 500 15px/1.4 var(--body); -webkit-font-smoothing: antialiased; background: var(--bg); overflow-x: hidden; }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--acc); outline-offset: 3px; border-radius: 6px; }
+
+  /* the game's art, far behind everything: the room takes the game's colour */
+  .ambient { position: fixed; inset: 0 0 auto; height: 70vh; pointer-events: none; z-index: 0; overflow: hidden;
+    -webkit-mask-image: linear-gradient(#000 0%, transparent 100%); mask-image: linear-gradient(#000 0%, transparent 100%); }
+  .ambient img { width: 100%; height: 100%; object-fit: cover; filter: blur(70px) saturate(1.5); transform: scale(1.3); opacity: 0; transition: opacity 1.2s; }
+  .ambient img.on { opacity: .28; }
+  html.light .ambient img.on { opacity: .22; }
+
+  .wrap { position: relative; z-index: 1; display: grid; gap: clamp(26px, 5vw, 44px); padding: max(var(--pad), env(safe-area-inset-top)) var(--pad) 0; max-width: 1500px; margin: 0 auto; }
+  .now, .sess { display: flex; flex-direction: column; min-width: 0; }
+
+  /* header: what's being played */
+  .head { display: flex; align-items: center; gap: 14px; }
+  .art { width: 52px; height: 52px; border-radius: 13px; object-fit: cover; background: var(--panel); flex-shrink: 0; box-shadow: 0 6px 24px rgba(0, 0, 0, .35); }
+  .head__t { min-width: 0; flex: 1; }
+  .head h1 { font: 800 clamp(18px, 4.6vw, 26px)/1.15 var(--num); letter-spacing: -.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .head p { color: var(--muted); font-size: 14px; margin-top: 3px; display: flex; align-items: center; gap: 7px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex-shrink: 0; transition: background .4s; }
+  .dot.live { background: var(--ok); animation: live 2.2s infinite; }
+  @keyframes live { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 60%, transparent); } 75%, 100% { box-shadow: 0 0 0 8px transparent; } }
+
+  /* the one big number: frames per second, with its own line running behind it */
+  .hero { position: relative; margin-top: clamp(22px, 6vw, 40px); padding-bottom: 6px; isolation: isolate; }
+  .hero__v { font: 800 clamp(108px, 38vw, 230px)/.86 var(--num); letter-spacing: -.055em; font-variant-numeric: tabular-nums; transition: color .5s; margin-left: -.04em; }
+  .hero__v small:empty { display: none; }
+  .hero__v small { font: 600 clamp(18px, 5vw, 28px)/1 var(--num); letter-spacing: 0; color: var(--muted); margin-left: .35em; vertical-align: .9em; }
+  .hero__l { color: var(--muted); font-size: 15px; margin-top: 10px; display: flex; gap: 10px; align-items: baseline; }
+  .hero__l b { color: var(--text); font-weight: 700; }
+  .trace { display: block; width: 100%; height: clamp(44px, 9vw, 70px); margin-top: 14px; overflow: visible; }
+  .trace path { vector-effect: non-scaling-stroke; }
+  .trace .line { fill: none; stroke: var(--acc); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; opacity: .9; }
+  .trace .fill { fill: url(#heroFill); stroke: none; }
+  .warn { color: var(--warn) !important; } .bad { color: var(--bad) !important; } .okc { color: var(--ok) !important; }
+
+  /* the other numbers: a ruled list, not boxes */
+  .reads { display: grid; grid-template-columns: 1fr 1fr; margin-top: clamp(26px, 6vw, 40px); border-top: 1px solid var(--line); }
+  .read { padding: 14px 0 15px; border-bottom: 1px solid var(--line); min-width: 0; }
+  .read:nth-child(odd) { padding-right: 14px; }
+  .read:nth-child(even) { padding-left: 16px; border-left: 1px solid var(--line); }
+  .read.wide { grid-column: 1 / -1; padding-left: 0 !important; border-left: 0 !important; }
+  .read__l { color: var(--muted); font-size: 13px; }
+  .read__v { font: 600 clamp(24px, 7vw, 34px)/1.15 var(--num); letter-spacing: -.02em; font-variant-numeric: tabular-nums; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color .5s; }
+  .read__v small { font: 600 .48em/1 var(--body); color: var(--muted); margin-left: 4px; letter-spacing: 0; }
+  .read.wide .read__v { font-size: clamp(18px, 5vw, 22px); }
+  .enter { animation: enter .55s var(--ease) both; animation-delay: calc(var(--i, 0) * 60ms); }
+  @keyframes enter { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+  .flash { animation: flash .7s var(--ease); }
+  @keyframes flash { 0% { opacity: .35; } 100% { opacity: 1; } }
+
+  .note { color: var(--muted); font-size: 14px; margin-top: 18px; }
+  .idle { margin-top: clamp(40px, 14vh, 120px); }
+  .idle b { display: block; font: 800 clamp(34px, 10vw, 64px)/1 var(--num); letter-spacing: -.04em; }
+  .idle span { display: block; color: var(--muted); margin-top: 12px; max-width: 30ch; }
+
+  /* the session: the evening so far */
+  .sess { padding-top: 6px; }
+  .sess__top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  .sess__l { color: var(--muted); font-size: 14px; }
+  .sess__t { font: 800 clamp(40px, 12vw, 64px)/1 var(--num); letter-spacing: -.045em; font-variant-numeric: tabular-nums; margin-top: 6px; }
+  .legend { display: flex; gap: 14px; color: var(--muted); font-size: 13px; white-space: nowrap; }
+  .legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+  .chart { position: relative; height: clamp(120px, 22vh, 190px); margin-top: 18px; }
+  .chart svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .chart path { fill: none; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+  .chart .fps { stroke: var(--acc); }
+  .chart .ping { stroke: var(--text); opacity: .38; stroke-dasharray: 1 5; stroke-width: 2.6; }
+  .chart .area { fill: url(#sessFill); stroke: none; }
+  .chart .base { stroke: var(--line); stroke-width: 1; stroke-dasharray: none; }
+  .chart.drawn .fps { stroke-dasharray: var(--len); animation: draw 1.2s var(--ease) both; }
+  @keyframes draw { from { stroke-dashoffset: var(--len); } to { stroke-dashoffset: 0; } }
+
+  .stats { display: grid; grid-template-columns: 1fr 1fr; margin-top: 20px; border-top: 1px solid var(--line); }
+  .stat { padding: 12px 0 13px; border-bottom: 1px solid var(--line); min-width: 0; }
+  .stat:nth-child(even) { padding-left: 16px; border-left: 1px solid var(--line); }
+  .stat b { display: block; font: 600 clamp(20px, 5.6vw, 26px)/1.2 var(--num); letter-spacing: -.02em; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color .5s; }
+  .stat span { color: var(--muted); font-size: 13px; }
+
+  .games { display: flex; flex-direction: column; gap: 14px; margin-top: 22px; }
+  .game { display: grid; grid-template-columns: 38px 1fr auto; grid-template-rows: auto auto; column-gap: 12px; row-gap: 7px; align-items: center; }
+  .game img, .game .ph { grid-row: 1 / 3; width: 38px; height: 38px; border-radius: 10px; object-fit: cover; background: var(--panel); }
+  .game .n { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .game .t { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .game .bar { grid-column: 2 / 4; height: 3px; border-radius: 3px; background: var(--line); overflow: hidden; }
+  .game .bar i { display: block; height: 100%; width: 0; background: var(--acc); border-radius: inherit; transition: width 1s var(--ease); }
+  .events { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 18px; color: var(--muted); font-size: 13px; }
+  .ev b { color: var(--text); font-weight: 700; font-variant-numeric: tabular-nums; margin-right: 6px; }
+  .ev.crash b { color: var(--bad); } .ev.disconnect b { color: var(--warn); }
+
+  footer { position: relative; z-index: 1; display: flex; justify-content: space-between; align-items: center; gap: 12px; color: var(--muted); font-size: 13px;
+    padding: 34px var(--pad) max(var(--pad), env(safe-area-inset-bottom)); max-width: 1500px; margin: 0 auto; }
+  footer button { color: var(--muted); padding: 8px 0; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 4px; }
+  footer button.on { color: var(--text); text-decoration: none; }
+
+  .appear { animation: appear .6s var(--ease) both; }
+  @keyframes appear { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+  /* a wide screen (a PC monitor, a phone on its side): the evening goes on the right */
+  @media (min-width: 760px) and (min-aspect-ratio: 5/4) {
+    .wrap { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); column-gap: clamp(40px, 6vw, 96px); align-items: start; }
+    .hero__v { font-size: clamp(120px, 17vw, 300px); }
+    .reads { grid-template-columns: 1fr 1fr 1fr; }
+    .read:nth-child(odd), .read:nth-child(even) { padding: 14px 16px 15px; border-left: 1px solid var(--line); }
+    .read:nth-child(3n + 1) { padding-left: 0; border-left: 0; }
+    .sess { padding-top: 0; }
+    .idle { grid-column: 1 / -1; }
+  }
+
+  /* on the PC: a window of its own, with a bar that shows up when the mouse moves */
+  .desk .deskbar { position: fixed; top: 0; left: 0; right: 0; z-index: 5; display: flex; justify-content: flex-end; align-items: center; gap: 4px; height: 40px; padding: 0 8px;
+    opacity: 0; transition: opacity .3s; }
+  .desk.moving .deskbar, .desk .deskbar:hover { opacity: 1; }
+  .desk .deskbar button { width: 36px; height: 30px; border-radius: 8px; display: grid; place-items: center; color: var(--muted); transition: background .2s, color .2s; }
+  .desk .deskbar button:hover { background: var(--panel); color: var(--text); }
+  .desk .deskbar button.x:hover { background: var(--bad); color: #fff; }
+  .desk .deskbar svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .desk footer #wake { display: none; }
+  .deskbar:not(.shown) { display: none !important; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<div class="ambient" aria-hidden="true"><img id="amb" alt=""></div>
+<div class="deskbar" id="bar" data-tauri-drag-region>
+  <button id="full" type="button"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+  <button id="close" class="x" type="button"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+</div>
+<main class="wrap">
+  <section class="now">
+    <header class="head">
+      <img class="art" id="art" alt="" hidden>
+      <div class="head__t">
+        <h1 id="game">AniBlox</h1>
+        <p><span class="dot" id="dot"></span><span id="state"></span></p>
+      </div>
+    </header>
+    <div class="hero" id="hero" hidden>
+      <div class="hero__v" id="heroV"><span id="heroN">…</span><small id="heroU"></small></div>
+      <svg class="trace" viewBox="0 0 300 100" preserveAspectRatio="none" aria-hidden="true">
+        <defs><linearGradient id="heroFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--acc)" stop-opacity=".22"/><stop offset="1" stop-color="var(--acc)" stop-opacity="0"/></linearGradient></defs>
+        <path class="fill" id="heroA"/><path class="line" id="heroP"/>
+      </svg>
+      <div class="hero__l" id="heroL"></div>
+    </div>
+    <div class="reads" id="reads"></div>
+    <p class="note" id="note" hidden></p>
+    <div class="idle" id="idle" hidden><b id="idleT"></b><span id="idleS"></span></div>
+  </section>
+  <section class="sess" id="sess" hidden>
+    <div class="sess__top">
+      <div class="sess__l" id="sessL"></div>
+      <div class="legend"><span><i style="background: var(--acc)"></i>FPS</span><span><i style="background: var(--text); opacity: .4"></i><span id="pingL">Пинг</span></span></div>
+    </div>
+    <div class="sess__t" id="sessT">0:00</div>
+    <div class="chart" id="chart">
+      <svg viewBox="0 0 300 120" preserveAspectRatio="none" aria-hidden="true">
+        <defs><linearGradient id="sessFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--acc)" stop-opacity=".18"/><stop offset="1" stop-color="var(--acc)" stop-opacity="0"/></linearGradient></defs>
+        <path class="base" d="M0,119.5L300,119.5"/>
+        <path class="area" id="area"/><path class="ping" id="pingP"/><path class="fps" id="fpsP"/>
+      </svg>
+    </div>
+    <div class="stats" id="stats"></div>
+    <div class="games" id="games"></div>
+    <div class="events" id="events"></div>
+  </section>
+</main>
+<footer><span id="conn"></span><button id="wake" type="button" hidden></button></footer>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  let ru = (navigator.language || "ru").toLowerCase().startsWith("ru");
+  const L = (r, e) => (ru ? r : e);
+
+  // where the numbers come from:
+  // - the AniBlox window on a PC monitor asks AniBlox itself;
+  // - the page from aniblox.pages.dev gets them through the relay, encrypted with the key after
+  //   the # (the relay never sees that part);
+  // - the page from the PC at home asks the PC.
+  const RELAY = "aniblox-relay.anidius.workers.dev";
+  const tauri = window.__TAURI_INTERNALS__;
+  const hash = new URLSearchParams(location.hash.slice(1));
+  const viaRelay = !tauri && !!(RELAY && location.protocol === "https:" && hash.get("r") && hash.get("k"));
+  const fontBase = tauri ? "fonts/" : viaRelay ? "/fonts/" : location.pathname.replace(/\/$/, "") + "/fonts/";
+  for (const [fam, w, file] of [["Manrope", 500, "manrope-latin-500"], ["Manrope", 500, "manrope-cyrillic-500"], ["Manrope", 700, "manrope-latin-700"], ["Manrope", 700, "manrope-cyrillic-700"],
+    ["Unbounded", 600, "unbounded-latin-600"], ["Unbounded", 600, "unbounded-cyrillic-600"], ["Unbounded", 800, "unbounded-latin-800"], ["Unbounded", 800, "unbounded-cyrillic-800"]]) {
+    try { const f = new FontFace(fam, `url(${fontBase}${file}-normal.woff2)`, { weight: String(w), unicodeRange: file.includes("cyrillic") ? "U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116" : "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+2074,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD" }); document.fonts.add(f); f.load().catch(() => {}); } catch {}
+  }
+
+  // the six AniBlox themes: bg, panel, line, text, muted, accent (the page looks like the launcher)
+  const THEMES = {
+    black: ["#050505", "#141414", "#262626", "#f2f2f2", "#9a9a9a", "#f2f2f2"],
+    green: ["#0b120d", "#15231a", "#223a2a", "#ecfaef", "#9dbfa6", "#22c55e"],
+    blue: ["#09111a", "#132233", "#20364d", "#eaf5ff", "#9db4cc", "#0ea5e9"],
+    yellow: ["#0a0a0a", "#1c1c1c", "#2f2f2f", "#f5f5f5", "#bdbdbd", "#facc15"],
+    orange: ["#120c08", "#24180f", "#3b2818", "#fff3ea", "#cdae97", "#f97316"],
+    white: ["#f3f4f6", "#ffffff", "#e1e4e9", "#14161b", "#5f6672", "#14161b"],
+  };
+  let themeSig = "";
+  function theme(s) {
+    const sig = [s.theme, s.accent, s.bg].join();
+    if (sig === themeSig) return;
+    themeSig = sig;
+    const t = (THEMES[s.theme] || THEMES.black).slice();
+    if (/^#[0-9a-f]{6}$/i.test(s.accent || "")) t[5] = s.accent;
+    if (/^#[0-9a-f]{6}$/i.test(s.bg || "")) t[0] = s.bg;
+    const r = document.documentElement.style;
+    ["--bg", "--panel", "--line", "--text", "--muted", "--acc"].forEach((k, i) => r.setProperty(k, t[i]));
+    document.documentElement.classList.toggle("light", s.theme === "white");
+    if (s.theme === "white") { r.setProperty("--ok", "#15803d"); r.setProperty("--warn", "#b45309"); }
+    else { r.removeProperty("--ok"); r.removeProperty("--warn"); }
+    document.querySelector('meta[name="theme-color"]').content = t[0];
+    // the first colours land at once, later changes glide
+    requestAnimationFrame(() => requestAnimationFrame(() => document.documentElement.classList.add("ready")));
+  }
+
+  let since = 0, start = 0, drawn = false, shape = "", heroKey = "";
+  const heroBuf = [];
+  const tone = (v, good, bad, low) => v == null ? "" : low ? (v >= good ? "" : v >= bad ? "warn" : "bad") : (v <= good ? "" : v <= bad ? "warn" : "bad");
+  const clock = (s) => {
+    const d = Math.floor(s / 86400), h = Math.floor(s / 3600) % 24, m = Math.floor(s / 60) % 60, x = s % 60;
+    if (d > 0) return d + L(" д ", "d ") + h + L(" ч", "h");
+    return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(x).padStart(2, "0");
+  };
+  const mins = (s) => s < 3600 ? Math.max(1, Math.round(s / 60)) + L(" мин", " min") : Math.floor(s / 3600) + L(" ч ", " h ") + String(Math.round(s / 60) % 60).padStart(2, "0") + L(" мин", " min");
+  const now = () => Math.floor(Date.now() / 1000);
+  const setText = (el, text) => { if (el.textContent !== text) { el.textContent = text; return true; } return false; };
+
+  // ---- motion: numbers roll to their new value, lines glide (done here, so every browser does it)
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const ease = (t) => 1 - Math.pow(1 - t, 3);
+  // shows a value; a number rolls from the one shown before
+  function roll(el, value) {
+    const text = String(value);
+    const to = /^-?\d+$/.test(text) ? +text : null;
+    const from = el._n;
+    el._n = to;
+    cancelAnimationFrame(el._raf || 0);
+    if (to == null || from == null || from === to || still) { setText(el, text); return; }
+    const t0 = performance.now(), dur = 650;
+    const step = (now) => {
+      const k = Math.min(1, (now - t0) / dur);
+      el.textContent = String(Math.round(from + (to - from) * ease(k)));
+      if (k < 1) el._raf = requestAnimationFrame(step);
+    };
+    el._raf = requestAnimationFrame(step);
+  }
+  // a line (and its filled area) glides to new points: both are sampled at the same 96 spots
+  const SAMPLES = 96;
+  function resample(points) {
+    if (points.length < 2) return null;
+    const out = [];
+    for (let i = 0; i < SAMPLES; i++) {
+      const x = (i / (SAMPLES - 1)) * (points.length - 1), a = Math.floor(x), b = Math.min(points.length - 1, a + 1);
+      out.push(points[a] + (points[b] - points[a]) * (x - a));
+    }
+    return out;
+  }
+  function glide(line, area, points, max, top, bottom) {
+    const target = resample(points.map((p) => bottom - (Math.min(p, max) / max) * (bottom - top)));
+    const draw = (ys) => {
+      if (!ys) { line.setAttribute("d", ""); if (area) area.setAttribute("d", ""); return; }
+      const d = ys.map((y, i) => (i ? "L" : "M") + ((i / (SAMPLES - 1)) * 300).toFixed(1) + "," + y.toFixed(1)).join("");
+      line.setAttribute("d", d);
+      if (area) area.setAttribute("d", d + `L300,${bottom + 20}L0,${bottom + 20}Z`);
+    };
+    const from = line._ys;
+    line._ys = target;
+    cancelAnimationFrame(line._raf || 0);
+    if (!from || !target || still) { draw(target); return; }
+    const t0 = performance.now(), dur = 800;
+    const step = (now) => {
+      const k = ease(Math.min(1, (now - t0) / dur));
+      draw(target.map((y, i) => from[i] + (y - from[i]) * k));
+      if (k < 1) line._raf = requestAnimationFrame(step);
+    };
+    line._raf = requestAnimationFrame(step);
+  }
+
+  // the rows the overlay shows, as [key, label, value, unit, tone, wide]
+  function rows(s) {
+    const d = s.d, out = [];
+    for (const r of s.rows) {
+      if (r === "fps") out.push([r, "FPS", d && d.fps != null ? d.fps : d && d.fpsMissing ? "—" : "…", "", tone(d && d.fps, 55, 30, true)]);
+      else if (r === "ping") out.push([r, L("Пинг", "Ping"), d && d.ping != null ? (d.pingRough ? "~" : "") + d.ping : "…", L("мс", "ms"), tone(d && d.ping, 90, 180)]);
+      else if (r === "server") out.push([r, L("Сервер", "Server"), d && d.serverFps != null ? Math.round(d.serverFps) : "…", "FPS", tone(d && d.serverFps, 50, 30, true)]);
+      else if (r === "players") out.push([r, L("Игроки", "Players"), d && d.players != null ? d.players : "…", d && d.maxPlayers ? L("из ", "of ") + d.maxPlayers : ""]);
+      else if (r === "time") out.push([r, L("На этом сервере", "On this server"), since ? clock(Math.max(0, now() - since)) : "…", ""]);
+      else if (r === "cpu") out.push([r, L("Процессор", "CPU"), d && d.cpu != null ? d.cpu : "…", "%", tone(d && d.cpu, 70, 90)]);
+      else if (r === "gpu") out.push([r, L("Видеокарта", "GPU"), d && d.gpu != null ? d.gpu : "…", "%", tone(d && d.gpu, 80, 95)]);
+      else if (r === "temp") out.push([r, L("Температура видеокарты", "GPU temperature"), d && d.temp != null ? d.temp : "…", "°C", tone(d && d.temp, 80, 88)]);
+      else if (r === "region" && s.region) out.push([r, L("Регион", "Region"), s.region, "", "", true]);
+    }
+    return out;
+  }
+
+  function hero(s, list) {
+    // FPS is the big number when the overlay shows it, else the first row
+    const h = list.find((r) => r[0] === "fps") || list.find((r) => !r[5]);
+    $("hero").hidden = !h;
+    if (!h) return list;
+    if (heroKey !== h[0]) { heroKey = h[0]; heroBuf.length = 0; }
+    $("heroV").className = "hero__v " + (h[4] || "");
+    roll($("heroN"), h[2]);
+    setText($("heroU"), h[3] || "");
+    const raw = h[0] === "fps" ? s.d && s.d.fps : h[0] === "ping" ? s.d && s.d.ping : typeof h[2] === "number" ? h[2] : null;
+    if (typeof raw === "number") { heroBuf.push(raw); if (heroBuf.length > 80) heroBuf.shift(); }
+    const max = Math.max(h[0] === "fps" ? 60 : 1, ...heroBuf) * 1.15;
+    glide($("heroP"), $("heroA"), heroBuf, max, 8, 96);
+    const label = $("heroL");
+    label.textContent = "";
+    label.append(h[0] === "fps" ? L("кадров в секунду", "frames per second") : h[1]);
+    const fpsAvg = s.live && s.live.fpsAvg;
+    if (h[0] === "fps" && fpsAvg != null) { const b = document.createElement("span"); b.innerHTML = L("в среднем ", "average ") + "<b></b>"; b.querySelector("b").textContent = fpsAvg; label.append(b); }
+    return list.filter((r) => r !== h);
+  }
+
+  const readEls = new Map();
+  function reads(list) {
+    const want = list.map(([key, label, value, unit, cls, wide], i) => {
+      let el = readEls.get(key);
+      let fresh = false;
+      if (!el) {
+        el = document.createElement("div");
+        el.innerHTML = '<div class="read__l"></div><div class="read__v"><span></span><small></small></div>';
+        readEls.set(key, el);
+        fresh = true;
+      }
+      el.className = "read" + (wide ? " wide" : "") + (fresh || el.classList.contains("enter") ? " enter" : "");
+      if (fresh) { el.style.setProperty("--i", i); setTimeout(() => el.classList.remove("enter"), 1200); }
+      el.querySelector(".read__l").textContent = label;
+      const v = el.querySelector(".read__v");
+      v.className = "read__v " + (cls || "");
+      const t = v.querySelector("span");
+      if (key === "time") setText(t, String(value)); else roll(t, value);
+      v.querySelector("small").textContent = unit || "";
+      return el;
+    });
+    const box = $("reads");
+    if (want.length !== box.children.length || want.some((c, i) => box.children[i] !== c)) box.replaceChildren(...want);
+    box.hidden = !want.length;
+  }
+
+  function session(lv) {
+    const box = $("sess");
+    if (!lv) { box.hidden = true; return; }
+    if (box.hidden) { box.hidden = false; box.classList.remove("appear"); void box.offsetWidth; box.classList.add("appear"); }
+    start = lv.start;
+    setText($("sessL"), L("Сессия с ", "Session since ") + new Date(lv.start * 1000).toLocaleTimeString(ru ? "ru-RU" : "en-GB", { hour: "2-digit", minute: "2-digit" }));
+    setText($("pingL"), L("Пинг", "Ping"));
+    const fps = lv.recent.map((s) => s.fps).filter((v) => v != null);
+    const ping = lv.recent.map((s) => s.ping).filter((v) => v != null);
+    const fmax = Math.max(60, ...fps) * 1.1, pmax = Math.max(100, ...ping) * 1.15;
+    const first = !drawn && fps.length > 1;
+    glide($("fpsP"), $("area"), fps, fmax, 6, 118);
+    glide($("pingP"), null, ping, pmax, 6, 118);
+    if (first) {
+      drawn = true;
+      try { $("fpsP").style.setProperty("--len", Math.ceil($("fpsP").getTotalLength() + 2)); } catch {}
+      $("chart").classList.add("drawn");
+      setTimeout(() => $("chart").classList.remove("drawn"), 1400);
+    }
+    const st = [
+      [L("Средний FPS", "Average FPS"), lv.fpsAvg ?? "—", tone(lv.fpsAvg, 55, 30, true)],
+      [L("Худшие 5 % кадров", "Worst 5% of frames"), lv.fpsLow ?? "—", tone(lv.fpsLow, 45, 25, true)],
+      [L("Средний пинг", "Average ping"), lv.pingAvg != null ? lv.pingAvg + L(" мс", " ms") : "—", tone(lv.pingAvg, 90, 180)],
+      [L("Связь", "Connection"), lv.drops || lv.crashes ? [lv.drops ? L("обрывов: ", "drops: ") + lv.drops : "", lv.crashes ? L("вылетов: ", "crashes: ") + lv.crashes : ""].filter(Boolean).join(", ") : L("без сбоев", "no issues"), lv.crashes ? "bad" : lv.drops ? "warn" : "okc"],
+    ];
+    const sig = JSON.stringify([ru, lv.games.length]);
+    if (shape !== sig) {
+      shape = sig;
+      $("stats").replaceChildren(...st.map((_, i) => { const d = document.createElement("div"); d.className = "stat enter"; d.style.setProperty("--i", i); d.innerHTML = "<span></span><b></b>"; return d; }));
+      $("games").replaceChildren(...lv.games.map((_, i) => { const d = document.createElement("div"); d.className = "game enter"; d.style.setProperty("--i", i + 4); d.innerHTML = '<img alt="" hidden><span class="ph"></span><span class="n"></span><span class="t"></span><div class="bar"><i></i></div>'; return d; }));
+    }
+    [...$("stats").children].forEach((d, i) => { const b = d.querySelector("b"); roll(b, st[i][1]); b.className = st[i][2]; setText(d.querySelector("span"), st[i][0]); });
+    const most = Math.max(1, ...lv.games.map((g) => g[2]));
+    [...$("games").children].forEach((d, i) => {
+      const [name, icon, secs] = lv.games[i];
+      const img = d.querySelector("img");
+      if (icon && img.getAttribute("src") !== icon) { img.src = icon; img.hidden = false; d.querySelector(".ph").hidden = true; }
+      setText(d.querySelector(".n"), name || "Roblox");
+      setText(d.querySelector(".t"), mins(secs));
+      d.querySelector(".bar i").style.width = Math.max(2, Math.round((secs / most) * 100)) + "%";
+    });
+    const names = { disconnect: L("обрыв связи", "connection drop"), rejoin: L("перезаход", "rejoin"), crash: L("вылет", "crash") };
+    $("events").replaceChildren(...lv.events.map(([t, k]) => { const e = document.createElement("span"); e.className = "ev " + k; e.innerHTML = "<b></b>"; e.querySelector("b").textContent = clock(t); e.append(names[k] || k); return e; }));
+  }
+
+  function render(s) {
+    ru = s.ru;
+    document.documentElement.lang = ru ? "ru" : "en";
+    theme(s);
+    wakeText();
+    const live = s.status === "playing";
+    $("dot").className = "dot" + (live ? " live" : "");
+    setText($("game"), s.status === "idle" ? "AniBlox" : (s.game || "Roblox"));
+    if (s.icon) {
+      if ($("art").getAttribute("src") !== s.icon) { $("art").src = s.icon; $("amb").src = s.icon; $("amb").onload = () => $("amb").classList.add("on"); }
+      $("art").hidden = false;
+    } else { $("art").hidden = true; $("amb").classList.remove("on"); }
+    since = s.since || 0;
+    setText($("state"), s.status === "idle" ? L("Не в игре", "Not in a game") : s.status === "joining" ? L("Подключение к серверу", "Joining a server")
+      : [s.region, s.privateServer ? L("приватный сервер", "private server") : ""].filter(Boolean).join(", ") || L("В игре", "Playing"));
+    const idle = s.status === "idle" && !s.live;
+    $("idle").hidden = !idle;
+    setText($("idleT"), L("Ждём игру", "Waiting for a game"));
+    setText($("idleS"), L("Запустите Roblox из AniBlox — цифры появятся здесь сами.", "Start Roblox from AniBlox — the numbers show up here on their own."));
+    session(s.live);
+    const d = s.d;
+    $("note").hidden = s.status !== "playing" || !!d;
+    if (!d) setText($("note"), s.overlayOn ? L("Жду цифры из игры.", "Waiting for numbers from the game.") : L("Включите оверлей в AniBlox: здесь показываются его строки.", "Turn on the overlay in AniBlox: its rows show up here."));
+    if (s.status === "playing") reads(hero(s, rows(s)));
+    else { $("hero").hidden = true; reads([]); }
+  }
+
+  const conn = (t) => setText($("conn"), t);
+
+  // keeps the phone's screen on. Browsers allow that only on https pages, so it works when the page
+  // comes through the relay; a page from the home network (plain http) can't, and says so.
+  let lock = null, awake = false;
+  const canLock = !tauri && window.isSecureContext && "wakeLock" in navigator;
+  function wakeText() {
+    const b = $("wake");
+    if (tauri) return;
+    b.hidden = false;
+    b.classList.toggle("on", awake);
+    setText(b, canLock ? (awake ? L("Экран не гаснет", "Screen stays on") : L("Не гасить экран", "Keep screen on")) : L("Экран может гаснуть", "Screen may dim"));
+  }
+  async function keepAwake() {
+    if (!canLock || lock || document.visibilityState !== "visible") return;
+    try {
+      lock = await navigator.wakeLock.request("screen");
+      awake = true;
+      lock.addEventListener("release", () => { lock = null; awake = false; wakeText(); });
+    } catch { awake = false; }
+    wakeText();
+  }
+  $("wake").addEventListener("click", () => {
+    if (canLock) { void keepAwake(); return; }
+    conn(L("По домашней сети телефон не даёт держать экран включённым. В AniBlox выберите «Через интернет».", "Over the home network the phone won't keep the screen on. Pick \"Over the internet\" in AniBlox."));
+  });
+  document.addEventListener("visibilitychange", () => void keepAwake());
+  document.addEventListener("pointerdown", () => void keepAwake(), { once: true });
+  wakeText();
+  void keepAwake();
+
+  // the AniBlox window on a PC monitor
+  function desk() {
+    document.body.classList.add("desk");
+    $("bar").classList.add("shown");
+    $("full").title = L("Во весь экран (F11)", "Full screen (F11)");
+    $("close").title = L("Закрыть", "Close");
+    const call = (cmd) => tauri.invoke(cmd).catch(() => {});
+    $("full").addEventListener("click", () => call("second_desk_fullscreen"));
+    $("close").addEventListener("click", () => call("second_desk_close"));
+    $("bar").addEventListener("dblclick", (e) => { if (e.target === $("bar")) call("second_desk_fullscreen"); });
+    document.addEventListener("keydown", (e) => { if (e.key === "F11") { e.preventDefault(); call("second_desk_fullscreen"); } if (e.key === "Escape") call("second_desk_unfull"); });
+    let hide = 0;
+    document.addEventListener("mousemove", () => { document.body.classList.add("moving"); clearTimeout(hide); hide = setTimeout(() => document.body.classList.remove("moving"), 1800); });
+    const tick = async () => {
+      try { render(await tauri.invoke("second_screen_snapshot")); conn(""); } catch {}
+      setTimeout(tick, 1000);
+    };
+    tick();
+  }
+
+  // the page from the PC at home
+  let fails = 0;
+  async function home() {
+    try {
+      const r = await fetch(location.pathname.replace(/\/$/, "") + "/data", { cache: "no-store" });
+      if (r.status === 403 || r.status === 404) { conn(L("Ссылка больше не действует. Отсканируйте код заново.", "This link no longer works. Scan the code again.")); return; }
+      render(await r.json());
+      fails = 0;
+      conn(L("Связь с ПК есть", "Connected to the PC"));
+    } catch {
+      fails++;
+      if (fails > 2) conn(L("Нет связи с AniBlox. Телефон в той же сети? ПК включён?", "Can't reach AniBlox. Same network? PC on?"));
+    }
+    setTimeout(home, 1000);
+  }
+
+  // through the relay: the PC sends the numbers every 1.5 s while this page is open
+  async function relay() {
+    const b64 = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), (c) => c.charCodeAt(0));
+    let key;
+    try { key = await crypto.subtle.importKey("raw", b64(hash.get("k")), "AES-GCM", false, ["decrypt"]); }
+    catch { conn(L("Ссылка повреждена. Отсканируйте код заново.", "The link is broken. Scan the code again.")); return; }
+    let wait = 1000, last = 0, ws = null, ping = 0;
+    setInterval(() => { if (ws && ws.readyState === 1 && Date.now() - last > 6000) conn(L("AniBlox на ПК не отвечает. Он открыт, второй экран включён?", "AniBlox on the PC isn't answering. Is it open, with the second screen on?")); }, 2000);
+    const open = () => {
+      ws = new WebSocket("wss://" + RELAY + "/r/" + encodeURIComponent(hash.get("r")) + "?role=view");
+      ws.onopen = () => { wait = 1000; last = Date.now(); conn(L("Жду AniBlox", "Waiting for AniBlox")); clearInterval(ping); ping = setInterval(() => { try { ws.send("ping"); } catch {} }, 25000); };
+      ws.onmessage = async (e) => {
+        if (typeof e.data !== "string" || !e.data.startsWith("e:")) return;
+        try {
+          const raw = b64(e.data.slice(2));
+          const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: raw.slice(0, 12) }, key, raw.slice(12));
+          render(JSON.parse(new TextDecoder().decode(plain)));
+          last = Date.now();
+          conn(L("Связь с ПК есть, через интернет", "Connected to the PC over the internet"));
+        } catch {
+          // a message this key can't open: an old link after "Unlink all"
+          conn(L("Ссылка больше не действует. Отсканируйте код заново.", "This link no longer works. Scan the code again."));
+        }
+      };
+      ws.onclose = () => {
+        clearInterval(ping);
+        conn(L("Нет связи, переподключаюсь", "No connection, reconnecting"));
+        setTimeout(open, wait);
+        wait = Math.min(wait * 2, 20000);
+      };
+    };
+    open();
+  }
+
+  setInterval(() => {
+    const t = readEls.get("time");
+    if (t && since) t.querySelector(".read__v span").textContent = clock(Math.max(0, now() - since));
+    if (start) setText($("sessT"), clock(Math.max(0, now() - start)));
+  }, 1000);
+  if (tauri) desk(); else if (viaRelay) void relay(); else void home();
+})();
+</script>
+</body>
+</html>

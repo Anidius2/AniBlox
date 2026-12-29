@@ -11,7 +11,8 @@
     "tray",
     "overlay",
     "ovnote",
-    "update-run"
+    "update-run",
+    "second"
   ],
   "permissions": [
     "core:default",

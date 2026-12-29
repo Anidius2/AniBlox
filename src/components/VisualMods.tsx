@@ -19,7 +19,7 @@ async function pngOf(path: string): Promise<string> {
   return c.toDataURL("image/png").split(",")[1] ?? "";
 }
 
-type Cat = "all" | "loading" | "sky" | "effects";
+type Cat = "all" | "sky" | "effects";
 
 /** Jumps to the other tiles of the page: they are part of the constructor too. */
 function jump(sel: string) {
@@ -30,7 +30,7 @@ function jump(sel: string) {
 }
 
 /**
- * Mods → Constructor: the loading screen, the sky and the effects — each recoloured, replaced
+ * Mods → Constructor: the sky and the effects — each recoloured, replaced
  * with your own picture or set back; plus "recolour everything" (menu icons included).
  */
 export function VisualMods({ m }: { m: ModSettings }) {
@@ -104,7 +104,7 @@ export function VisualMods({ m }: { m: ModSettings }) {
 
   const resetAll = () => void run("reset", () => api.visualReset([]), L("Конструктор: всё как в Roblox", "Constructor: all back to Roblox's own"));
 
-  const cats: Array<[Cat, string]> = [["all", L("Всё", "All")], ["loading", L("Экран загрузки", "Loading screen")], ["sky", L("Небо", "Sky")], ["effects", L("Эффекты", "Effects")]];
+  const cats: Array<[Cat, string]> = [["all", L("Всё", "All")], ["sky", L("Небо", "Sky")], ["effects", L("Эффекты", "Effects")]];
   const shown = (items ?? []).filter((i) => cat === "all" || i.cat === cat);
   const changed = (items ?? []).filter((i) => i.changed).length;
 
